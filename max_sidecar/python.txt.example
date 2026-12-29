@@ -1,0 +1,9 @@
+# HyperDou-Max 运行时需要一个带 PyTorch 的 Python 3.12 解释器。
+# 不要把真实路径提交到仓库，也不要把它打进发布包；请在你自己的机器上生成 Models/max/python.txt。
+#
+# 三种方式任选其一：
+#   1. 运行 Setup-MaxRuntime.ps1（推荐；加 -CreateVenv 会自动建虚拟环境并安装 torch CPU 版）
+#   2. 手动在本目录新建 python.txt，写一行 Python 3.12 + torch 的 python.exe 绝对路径
+#   3. 设置环境变量 HYPERDOU_PYTHON 指向该 python.exe
+#
+# 本文件只作示例；应用会忽略以 # 开头的行。

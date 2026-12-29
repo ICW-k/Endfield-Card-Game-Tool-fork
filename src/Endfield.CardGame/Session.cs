@@ -12,7 +12,7 @@ using static Endfield.CardGame.UiText;
 namespace Endfield.CardGame;
 
 internal sealed record ScreenState(AssistantState? Table, BitmapSource? Picture, WindowGeometry Geometry,
-    TimeSpan At, TimeSpan Duration, string Source, string? Message = null, bool Ended = false);
+    TimeSpan At, TimeSpan Duration, string Source, string? Message = null, bool Ended = false, Region? Content = null);
 
 internal sealed class Session : IDisposable
 {
@@ -39,6 +39,7 @@ internal sealed class Session : IDisposable
     private int _inputEpoch;
     private int _speed = 1;
     private bool _arm;
+    private bool _resumeFocus;
     private VersionKey? _logged, _recommended;
     private string? _lastAlert;
     private SeriesProgress? _lastRun;
@@ -74,6 +75,7 @@ internal sealed class Session : IDisposable
         Interlocked.Increment(ref _inputEpoch);
         lock (_sync)
         {
+            _resumeFocus = false;
             if (prefs.AI != _preferences.AI || prefs.Layout != _preferences.Layout)
             {
                 _arm = false;
@@ -90,6 +92,7 @@ internal sealed class Session : IDisposable
         lock (_sync)
         {
             _mouse = null;
+            _resumeFocus = false;
             _arm = enabled && Window is { Active: false };
             if (games > 0 && enabled) _assistant.StartSeries(games);
             else _assistant.SetAutomatic(enabled);
@@ -103,6 +106,7 @@ internal sealed class Session : IDisposable
         lock (_sync)
         {
             _arm = false;
+            _resumeFocus = false;
             _mouse = null;
             _assistant.Pause(reason ?? Tr("已暂停，请手动接管", "Paused. Please take over."));
         }
@@ -113,6 +117,7 @@ internal sealed class Session : IDisposable
         Interlocked.Increment(ref _inputEpoch);
         lock (_sync)
         {
+            _resumeFocus = false;
             if (_assistant.Automatic && Window is { Active: false })
                 _arm = true;
             else _assistant.Resume();
@@ -125,6 +130,7 @@ internal sealed class Session : IDisposable
         lock (_sync)
         {
             _arm = false;
+            _resumeFocus = false;
             _mouse = null;
             _assistant.Reset();
             UpdateTable();
@@ -211,7 +217,11 @@ internal sealed class Session : IDisposable
             token.ThrowIfCancellationRequested();
             var tick = timer.Elapsed;
             if (!GameWindow.Exists(window.Handle)) throw new IOException(Tr("目标窗口已关闭。", "The game window closed."));
-            if (!window.Active && Automatic && !ArmPending && !Paused) Pause(Tr("游戏失焦，已暂停", "Game lost focus. Paused."));
+            if (!window.Active && Automatic && !ArmPending && !Paused)
+            {
+                Pause(Tr("游戏失焦，已暂停", "Game lost focus. Paused."));
+                lock (_sync) _resumeFocus = _assistant.Paused && _assistant.Automatic && !_arm;
+            }
             using var shot = await source.ReadAsync();
             if (shot == null || shot.Timestamp <= last)
             {
@@ -226,6 +236,19 @@ internal sealed class Session : IDisposable
             }
             last = shot.Timestamp;
             lastPreview = tick;
+            // A pause caused only by leaving the game is lifted when the player comes back.
+            if (window.Active && _resumeFocus)
+            {
+                lock (_sync)
+                {
+                    if (_resumeFocus && _assistant.Paused && _assistant.Automatic && !_arm)
+                    {
+                        _resumeFocus = false;
+                        _assistant.Resume();
+                        _mouse = null;
+                    }
+                }
+            }
             if (geometry != shot.Geometry)
             {
                 if (geometry.IsValid) Pause(Tr("窗口位置或缩放改变，请核对后恢复", "Window position or scale changed. Check before resuming."));
@@ -233,7 +256,8 @@ internal sealed class Session : IDisposable
             }
             var epoch = Volatile.Read(ref _inputEpoch);
             var config = _preferences;
-            var frame = _recognizer.Read(shot.Image, ++_sequence, tick, config.Layout, config.Sound.ReadLabels, config.Emotes.Enabled);
+            var layout = Recognizer.Fit(shot.Image, config.Layout);
+            var frame = _recognizer.Read(shot.Image, ++_sequence, tick, layout, config.Sound.ReadLabels, config.Emotes.Enabled);
             bool Fresh() => Stopwatch.GetElapsedTime(0) - shot.Timestamp < TimeSpan.FromMilliseconds(350);
             bool Active() => epoch == Volatile.Read(ref _inputEpoch) && !_disposed && window.Active && Fresh() && config == _preferences && !token.IsCancellationRequested;
             string? Send(ClickIntent intent)
@@ -260,12 +284,14 @@ internal sealed class Session : IDisposable
                     _assistant.Resume();
                 }
                 state = _assistant.Observe(frame, config.AI, Active(), Send, emotes:config.Emotes);
+                if (_assistant.FocusPaused) _resumeFocus = true;
                 if (!_assistant.TrackingPointer) _mouse = null;
             }
             QueueSound(state, config.Sound.Enabled && window.Active);
             Log(state);
             _latest = new(state, Preview ? Thumbnail(shot.Image) : null, geometry, tick, default, source.Name,
-                !Fresh() ? Tr("画面延迟过高", "Capture lag too high") : privilege ? Tr("窗口权限不同，当前只可提示", "Privilege mismatch. Hints only.") : null);
+                !Fresh() ? Tr("画面延迟过高", "Capture lag too high") : privilege ? Tr("窗口权限不同，当前只可提示", "Privilege mismatch. Hints only.") : null,
+                Content: layout.Content);
             var rest = TimeSpan.FromMilliseconds(78) - (timer.Elapsed - tick);
             if (rest > TimeSpan.Zero) await Task.Delay(rest, token);
         }
@@ -368,7 +394,7 @@ internal sealed class Session : IDisposable
         if (state.Suggestion is { } s && _recommended != s.Version)
         {
             _recommended = s.Version;
-            Preferences.Log("decision", new { s.Version, cards = s.Move.Cards.ToString(), ms = s.Elapsed.TotalMilliseconds, delayMs = state.DelayMs });
+            Preferences.Log("decision", new { s.Version, cards = s.Move.Cards.ToString(), ms = s.Elapsed.TotalMilliseconds, delayMs = state.DelayMs, engine = s.Engine, detail = s.Detail });
         }
         var f = state.Frame;
         bool changed = _wasPaused != state.Paused || _autoMode != state.Automatic || _lastRun != state.Series;

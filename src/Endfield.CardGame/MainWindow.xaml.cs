@@ -129,7 +129,7 @@ public partial class MainWindow : Window
         _overlay.Hide();
         _last = null;
         _video = path;
-        if (!Config.AI.Cloud) _ = Engine.WarmUpAsync();
+        if (!Config.AI.Cloud) _ = Engine.WarmUpAsync(Config.AI.LocalMode);
         Current = new(Engine, Config, target, path) { Speed = 1 << Math.Max(0, Speed.SelectedIndex) };
         ShowState();
         if (target != null) SourceTitle.Text = target.Title;
@@ -162,6 +162,7 @@ public partial class MainWindow : Window
             Pages.Children[i].Visibility = selected == i ? Visibility.Visible : Visibility.Collapsed;
         if (selected == 1) History.Refresh(Current,true);
         if (selected == 2) Calibration.Load(Config.Layout);
+        if (selected == 3) Settings.Load(Config);
         ShowState();
     }
 
@@ -174,7 +175,8 @@ public partial class MainWindow : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Tr("无法写入本地设置文件。", "Could not save local settings."); }
         Config = next;
         if (sounds != null) _audio.Configure(next.Sound,sounds);
-        if (before.AI.Cloud && !next.AI.Cloud && Current != null) _ = Engine.WarmUpAsync();
+        if (!next.AI.Cloud && Current != null && (before.AI.Cloud || before.AI.LocalMode != next.AI.LocalMode))
+            _ = Engine.WarmUpAsync(next.AI.LocalMode);
         App.Animate = Config.Motion && SystemParameters.ClientAreaAnimation;
         if (before.UseScreen != next.UseScreen && Current?.Window is { } target)
             Begin(target,null);
@@ -185,6 +187,14 @@ public partial class MainWindow : Window
         }
         ShowState();
         return Tr("已保存并应用。", "Saved and applied.");
+    }
+
+    // Jump to the calibration tab with the recognition area selected so the
+    // player can drag the table rectangle inside the captured frame.
+    internal void EditRegion()
+    {
+        GoTo(2);
+        Calibration.FocusArea(Area.Frame);
     }
 
     internal void GoTo(int tab)
@@ -288,6 +298,19 @@ public partial class MainWindow : Window
         _ => source
     };
 
+    // Compact search tag for the engine label; the full report is written to the session log.
+    private static string SearchTag(string? detail) => detail switch
+    {
+        null or "" => "",
+        _ when detail.StartsWith("pimc", StringComparison.Ordinal) && detail.LastIndexOf(' ') is var cut and > 0 => $"  ·  {Tr("推演", "PIMC")} {detail[(cut + 1)..]}",
+        _ when detail.StartsWith("timeout-fallback", StringComparison.Ordinal) => $"  ·  {Tr("超时回退", "timeout fallback")}",
+        _ when detail.StartsWith("error-fallback", StringComparison.Ordinal) => $"  ·  {Tr("异常回退", "error fallback")}",
+        _ when detail.StartsWith("max-fallback", StringComparison.Ordinal) => $"  ·  {Tr("回退 HyperDou-Net", "HyperDou-Net fallback")}",
+        _ when detail.StartsWith("max-dag", StringComparison.Ordinal) => $"  ·  {Tr("中盘搜索", "midgame search")}",
+        _ when detail.StartsWith("max-eg", StringComparison.Ordinal) => $"  ·  {Tr("残局精确", "exact endgame")}",
+        _ => ""
+    };
+
     private void ShowState()
     {
         SoundStatus.Text = !Config.Sound.Enabled ? Tr("对局声音已关", "Sound off") :
@@ -319,7 +342,7 @@ public partial class MainWindow : Window
             Canvas.SetTop(PreviewBar,bounds.Y);
             Badge.Visibility = shot.Message == null ? Visibility.Collapsed : Visibility.Visible;
         }
-        EngineLabel.Text = m.Engine + (m.Pick is { } pick ? $"  ·  {pick.Elapsed.TotalMilliseconds:F0} ms" : "");
+        EngineLabel.Text = m.Engine + (m.Pick is { } pick ? $"  ·  {pick.Elapsed.TotalMilliseconds:F0} ms{SearchTag(pick.Detail)}" : "");
         Plan.Text = shot?.Ended == true && table == null ? Tr("已中断", "Interrupted") : paused ? Tr("已暂停", "Paused") : m.Proposal;
         Plan.Foreground = (Brush)FindResource(m.Pick != null ? "Accent" : "Panel");
         Explanation.Text = shot?.Message != null && table == null ? shot.Message : m.Why;

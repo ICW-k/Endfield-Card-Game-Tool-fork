@@ -9,14 +9,56 @@ namespace Endfield.CardGame.Core;
 public interface ILocalPolicy : IDisposable
 {
     string Name { get; }
-    Move Choose(Position p, Move[] moves, CancellationToken cancel);
+    Move Choose(Position p, Move[] moves, CancellationToken cancel, TimeSpan? budget = null);
+}
+
+// Structured per-decision record used by the offline arena (JSONL / attribution).
+// Counters stay in the integer stats; anything that is not an integer counter lives here.
+public sealed class DecisionTrace
+{
+    public string? Gate { get; set; }
+    public string? RequestedPolicy { get; set; }
+    public string? ActualPolicy { get; set; }
+    public string? FallbackReason { get; set; }
+    public bool RequestSent { get; set; }
+    public int ProcessGeneration { get; set; }
+    public int? BudgetMs { get; set; }
+    public int? RequestCapMs { get; set; }
+    public double? ElapsedMs { get; set; }
+    public string? Source { get; set; }
+    public int? LegalCountEffective { get; set; }
+    public bool? FinishPython { get; set; }
+    public bool? EgUnknown { get; set; }
+    public bool SearchAttempted { get; set; }
+    public bool EgTried { get; set; }
+    public bool DagTried { get; set; }
+    public bool EgOverride { get; set; }
+    public bool DagOverride { get; set; }
+    public int[]? BpMove { get; set; }
+    public double? BpTopP { get; set; }
+    public string? Note { get; set; }
+
+    public DecisionTrace Clone() => (DecisionTrace)MemberwiseClone();
+}
+
+public interface ITraceablePolicy : ILocalPolicy
+{
+    DecisionTrace? LastTrace { get; }
+}
+
+// Engine whose identity is verified after the sidecar ready handshake (objective,
+// flags, farmer mode, node budget, thread counts, file digests...).
+public interface IVerifiedPolicy : ILocalPolicy
+{
+    string Identity { get; }
+    string? ReadyInfoJson { get; }
 }
 
 internal static class Inference
 {
-    public static InferenceSession Open(string path)
+    public static InferenceSession Open(string path, int threads = 2)
     {
-        using var options = new SessionOptions { IntraOpNumThreads = 2, InterOpNumThreads = 1 };
+        using var options = new SessionOptions { IntraOpNumThreads = threads, InterOpNumThreads = 1 };
         options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
         return new InferenceSession(path, options);
     }
@@ -34,15 +76,37 @@ internal static class Inference
 }
 
 // Reference policy for conversion checks and matched-deal evaluation.
-public sealed class DouZeroPolicy(string folder) : ILocalPolicy
+// Folder layout: <folder>/<variant>/<seat>.onnx, or flat <folder>/<seat>.onnx for old builds.
+public sealed class DouZeroPolicy : ILocalPolicy
 {
     private readonly Dictionary<string, InferenceSession> _models = [];
-    public string Name => "DouZero-WP";
+    private readonly string _folder;
+    private readonly string _variant;
+    private readonly int _threads;
+
+    public string Name { get; }
+
+    public DouZeroPolicy(string folder, string variant = "douzero_WP", string? name = null, int threads = 2)
+    {
+        _folder = folder;
+        _variant = variant;
+        _threads = threads;
+        Name = name ?? (variant.Contains("ADP", StringComparison.OrdinalIgnoreCase) ? "DouZero-ADP" : "DouZero-WP");
+    }
 
     public static string Model(Seat landlord) => landlord switch
     {
         Seat.Self => "landlord", Seat.Left => "landlord_up", _ => "landlord_down"
     };
+
+    private string Resolve(string role)
+    {
+        var nested = Path.Combine(_folder, _variant, role + ".onnx");
+        return File.Exists(nested) ? nested : Path.Combine(_folder, role + ".onnx");
+    }
+
+    public bool Available => File.Exists(Resolve("landlord")) && File.Exists(Resolve("landlord_up")) &&
+                             File.Exists(Resolve("landlord_down"));
 
     public static (float[] X, float[] Z) Encode(Position p, Move[] moves)
     {
@@ -114,21 +178,42 @@ public sealed class DouZeroPolicy(string folder) : ILocalPolicy
             Array.Fill(dest, 1f, offset + Math.Min(4 * r, 53), set[r]);
     }
 
-    public Move Choose(Position p, Move[] moves, CancellationToken cancel)
+    private InferenceSession Load(string role)
+    {
+        if (!_models.TryGetValue(role, out var model))
+            _models[role] = model = Inference.Open(Resolve(role), _threads);
+        return model;
+    }
+
+    // Raw Q values per legal move (one network call); higher is better.
+    public float[] Scores(Position p, Move[] moves, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
-        var name = Model(p.Landlord);
-        if (!_models.TryGetValue(name, out var model))
-            _models[name] = model = Inference.Open(Path.Combine(folder, name + ".onnx"));
+        if (moves.Length == 0) return [];
+        var model = Load(Model(p.Landlord));
         var (x, z) = Encode(p, moves);
-        var scores = Inference.Run(model, Inference.Tensor("x", x, moves.Length, x.Length / moves.Length),
+        var scores = Inference.Run(model,
+            Inference.Tensor("x", x, moves.Length, x.Length / moves.Length),
             Inference.Tensor("z", z, moves.Length, 5, 162));
         cancel.ThrowIfCancellationRequested();
+        return scores;
+    }
+
+    // Ensure all three seat networks are ready (mainly for timed search workers).
+    public void Preload()
+    {
+        foreach (var role in new[] { "landlord", "landlord_up", "landlord_down" }) Load(role);
+    }
+
+    public Move Choose(Position p, Move[] moves, CancellationToken cancel, TimeSpan? budget = null)
+    {
+        var scores = Scores(p, moves, cancel);
         return moves[Array.IndexOf(scores, scores.Max())];
     }
 
     public void Dispose()
     {
         foreach (var model in _models.Values) model.Dispose();
+        _models.Clear();
     }
 }

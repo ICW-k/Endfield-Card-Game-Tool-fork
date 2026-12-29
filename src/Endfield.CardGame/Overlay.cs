@@ -15,6 +15,7 @@ internal sealed class Overlay(MainWindow host) : IDisposable
     private Surface? _ui, _data;
     private ScreenState? _last;
     private Preferences? _options;
+    private Preferences? _fitted;
     private bool _folded;
     private Vector _offset;
 
@@ -50,19 +51,27 @@ internal sealed class Overlay(MainWindow host) : IDisposable
         }
         var dock = (DockView)_ui.Window.Content;
         var hud = (HudView)_data.Window.Content;
-        if (screen == _last && options == _options && _folded == dock.Folded && _offset == default) return;
+        var area = screen.Geometry.Client;
+        // The overlay covers the whole client area; the layout maps the 16:9 table inside it.
+        var fitted = Fit(options, area, screen.Content);
+        if (screen == _last && fitted == _fitted && _folded == dock.Folded && _offset == default) return;
         _last = screen;
         _options = options;
+        _fitted = fitted;
         _folded = dock.Folded;
-        var area = screen.Geometry.Client;
-        var m = new TableDisplay(screen.Table,options);
+        var m = new TableDisplay(screen.Table,fitted);
         bool compact = _folded || area.Width < 1024;
         hud.Refresh(m, _folded,area.Width);
         string? notice = options.RecordOverlay && !record && m.State?.Alert == null ? Tr("可见区域截屏中，悬浮层不入镜", "Screen capture hides the overlay from recordings") : null;
         dock.Refresh(m,session,screen.Message ?? notice,compact);
-        _data.Place(area, options.Topmost);
-        _ui.Place(BarBounds(area,options,compact,_offset),options.Topmost);
+        _data.Place(area, fitted.Topmost);
+        _ui.Place(BarBounds(area,fitted,compact,_offset),fitted.Topmost);
     }
+
+    private static Preferences Fit(Preferences options, Rectangle area, Region? content = null) =>
+        area.Width > 0 && area.Height > 0
+            ? options with { Layout = options.Layout with { Aspect = (double)area.Width / area.Height, Content = content } }
+            : options;
 
     internal static Rectangle BarBounds(Rectangle area, Preferences config, bool compact, Vector offset = default)
     {
@@ -95,15 +104,15 @@ internal sealed class Overlay(MainWindow host) : IDisposable
     public void Move(Vector delta)
     {
         _offset += delta;
-        if (_last?.Geometry.Client is { } area && _options != null)
-            _ui?.Place(BarBounds(area,_options,_folded || area.Width < 1024,_offset), _options.Topmost);
+        if (_last?.Geometry.Client is { } area && _fitted != null)
+            _ui?.Place(BarBounds(area,_fitted,_folded || area.Width < 1024,_offset), _fitted.Topmost);
     }
 
     public void CommitMove()
     {
-        if (_last?.Geometry.Client is { } area && _options != null && _offset != default)
+        if (_last?.Geometry.Client is { } area && _fitted != null && _options != null && _offset != default)
         {
-            var bounds = BarBounds(area,_options,_folded || area.Width < 1024,_offset);
+            var bounds = BarBounds(area,_fitted,_folded || area.Width < 1024,_offset);
             host.Apply(_options with
             {
                 BarX = (bounds.X - area.Left + bounds.Width/2d)/area.Width,
@@ -115,6 +124,7 @@ internal sealed class Overlay(MainWindow host) : IDisposable
 
     public void Dispose()
     {
+        _fitted = null;
         _ui?.Window.Close();
         _data?.Window.Close();
     }

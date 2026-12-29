@@ -20,3 +20,19 @@ artifacts/
 TestResults/
 # Local first draft
 /Skydive/斗地主悬浮助手规格书.md
+
+# fork additions: binaries, models, release archives, personal runtime files
+*.pyd
+*.dll
+*.exe
+*.pdb
+*.mp3
+*.wav
+*.zip
+*.7z
+*.bmp
+*.csv
+python.txt
+Models/max/python.txt
+Models/max/.venv/
+Models/max/python/

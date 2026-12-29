@@ -13,6 +13,7 @@ namespace Endfield.CardGame;
 public partial class CalibrationPanel : UserControl
 {
     private Layout _layout = new();
+    private double _aspect = Layout.ReferenceAspect;
     private Point? _anchor;
     private readonly Area[] _areas = Layout.Zones.Keys.ToArray();
     private Area Current => _areas[Math.Max(0, AreaList.SelectedIndex)];
@@ -30,7 +31,7 @@ public partial class CalibrationPanel : UserControl
         int selected = Math.Max(0, AreaList.SelectedIndex);
         AreaList.ItemsSource = _areas.Select(area => English ? area switch
         {
-            Area.Frame => "Full table",
+            Area.Frame => "Full table · recognition area",
             Area.Bottom => "Three bonus cards at the top",
             Area.LeftInfo => "Left role and card count",
             Area.RightInfo => "Right role and card count",
@@ -57,6 +58,15 @@ public partial class CalibrationPanel : UserControl
         if (SourcePicture.Source == null && picture != null) UpdateFrame(picture);
     }
 
+    internal void FocusArea(Area area)
+    {
+        int index = Array.IndexOf(_areas, area);
+        if (index < 0) return;
+        AreaList.SelectedIndex = index;
+        AllAreas.IsChecked = true;
+        Paint();
+    }
+
     private void Capture(object sender, RoutedEventArgs e) => UpdateFrame(Host.Current?.Latest?.Picture);
     private void UpdateFrame(BitmapSource? picture)
     {
@@ -64,6 +74,7 @@ public partial class CalibrationPanel : UserControl
         Stage.Visibility = picture == null ? Visibility.Collapsed : Visibility.Visible;
         Empty.Visibility = picture == null ? Visibility.Visible : Visibility.Collapsed;
         if (picture != null) Stage.Height = Stage.Width * picture.PixelHeight / picture.PixelWidth;
+        _aspect = picture is { PixelWidth: > 0, PixelHeight: > 0 } ? (double)picture.PixelWidth / picture.PixelHeight : Layout.ReferenceAspect;
         Paint();
     }
 
@@ -84,16 +95,18 @@ public partial class CalibrationPanel : UserControl
             Canvas.SetTop(shape,box.Y * Stage.Height);
             Boxes.Children.Add(shape);
         }
+        // The game centers a 16:9 table inside wider or taller captures; keep the boxes on that area.
+        var shown = _layout with { Aspect = _aspect };
         if (AllAreas.IsChecked == true)
-            foreach (var key in _areas) if (key != Current) Add(key, _layout.Get(key));
-        var r = draft ?? _layout.Get(Current);
+            foreach (var key in _areas) if (key != Current) Add(key, shown.Get(key));
+        var r = draft ?? shown.Get(Current);
         Add(Current,r);
         Coords.Text = $"{r.X:P1}    {r.Y:P1}    /    {r.Width:P1}    {r.Height:P1}".Replace(" %","%");
     }
 
     private void SelectArea(object sender, RoutedEventArgs e) => Paint();
     private void ResetArea(object sender, RoutedEventArgs e) { _layout.Overrides.Remove(Current); Paint(); }
-    private void ResetAll(object sender, RoutedEventArgs e) { _layout = new(); Paint(); }
+    private void ResetAll(object sender, RoutedEventArgs e) { _layout = new() { Aspect = _aspect }; Paint(); }
     private void Save(object sender, RoutedEventArgs e)
     {
         Feedback.Text = Host.Apply(Host.Config with { Layout = _layout with { Overrides = new(_layout.Overrides) } });

@@ -15,6 +15,19 @@
               <ComboBoxItem Content="{DynamicResource Ui.CloudModel}"/>
             </ComboBox>
             <TextBlock x:Name="SourceHelp" Style="{StaticResource Note}" Text="{DynamicResource Ui.LocalHelp}" LineHeight="19" Margin="0,0,0,8"/>
+            <StackPanel x:Name="LocalPanel" Margin="0,0,0,8">
+              <TextBlock Style="{StaticResource Note}" Text="{DynamicResource Ui.LocalMode}"/>
+              <ComboBox x:Name="LocalMode" Margin="0,5,0,0" SelectionChanged="LocalModeChanged">
+                <ComboBoxItem Content="{DynamicResource Ui.ModeFast}"/>
+                <ComboBoxItem Content="{DynamicResource Ui.ModeBalanced}"/>
+                <ComboBoxItem Content="{DynamicResource Ui.ModeStrong}"/>
+                <ComboBoxItem Content="{DynamicResource Ui.ModeScore}"/>
+                <ComboBoxItem Content="{DynamicResource Ui.ModeMaxWp}"/>
+                <ComboBoxItem Content="{DynamicResource Ui.ModeMaxAdp}"/>
+              </ComboBox>
+              <TextBlock x:Name="MaxStatus" Style="{StaticResource Note}" TextWrapping="Wrap" LineHeight="19" Margin="0,5,0,0"/>
+              <TextBlock Style="{StaticResource Note}" Text="{DynamicResource Ui.LocalModeHint}" TextWrapping="Wrap" LineHeight="19" Margin="0,5,0,0"/>
+            </StackPanel>
             <StackPanel x:Name="RemotePanel">
               <TextBlock Style="{StaticResource Note}" Text="{DynamicResource Ui.Endpoint}"/>
               <TextBox x:Name="Endpoint" TextChanged="AddressChanged" Margin="0,5,0,7"/>
@@ -112,6 +125,21 @@
                            Text="{DynamicResource Ui.RecordHint}"/>
                 <CheckBox Content="{DynamicResource Ui.Logs}" x:Name="Logs"/>
                 <TextBlock Style="{StaticResource Note}" LineHeight="19" Margin="0,4,0,0" Text="{DynamicResource Ui.LogHint}"/>
+              </StackPanel>
+            </Border>
+            <Border BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="0,9,0,0" Margin="0,9,0,0">
+              <StackPanel>
+                <TextBlock Style="{StaticResource Heading}" Text="{DynamicResource Ui.Region}"/>
+                <TextBlock Style="{StaticResource Note}" LineHeight="19" Margin="0,4,0,6" TextWrapping="Wrap" Text="{DynamicResource Ui.RegionAutoHint}"/>
+                <ComboBox x:Name="RegionMode" SelectionChanged="RegionModeChanged">
+                  <ComboBoxItem Content="{DynamicResource Ui.RegionAuto}"/>
+                  <ComboBoxItem Content="{DynamicResource Ui.RegionManual}"/>
+                </ComboBox>
+                <DockPanel Margin="0,8,0,0">
+                  <Button DockPanel.Dock="Left" Content="{DynamicResource Ui.PickRegion}" Click="PickRegion" Height="35"/>
+                  <Button DockPanel.Dock="Right" Content="{DynamicResource Ui.ClearRegion}" Click="ClearRegion" Height="35"/>
+                </DockPanel>
+                <TextBlock x:Name="RegionStatus" Style="{StaticResource Note}" LineHeight="19" Margin="0,6,0,0" TextWrapping="Wrap"/>
               </StackPanel>
             </Border>
           </StackPanel>

@@ -11,14 +11,23 @@ public sealed class Recognizer
     // Diagnostic path for a desk crop or a reference with different controls.
     public Desk ReadDesk(Mat image, Layout layout, Seat seat)
     {
+        layout = Fit(image, layout);
         using var frame = layout.Normalize(image);
         using var green = frame.ExtractChannel(1);
         return new CardReader(frame,green,layout).DeskFor(seat);
     }
 
+    // Aspect plus black-bar detection; a manually saved Frame override wins later.
+    public static Layout Fit(Mat image, Layout layout) => layout with
+    {
+        Aspect = (double)image.Width / image.Height,
+        Content = layout.Overrides.ContainsKey(Area.Frame) ? null : layout.Content ?? Layout.DetectContent(image)
+    };
+
     public Observation Read(Mat image, long frameId, TimeSpan time, Layout layout, bool readBidLabels = false,
         bool readEmotes = false)
     {
+        layout = Fit(image, layout);
         using var frame = layout.Normalize(image);
         using var green = frame.ExtractChannel(1);
         using var red = frame.ExtractChannel(2);

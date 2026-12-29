@@ -20,7 +20,7 @@
   <sys:String x:Key="Ui.OptionalSupport">赞助完全自愿，所有功能均可免费使用。</sys:String>
   <sys:String x:Key="Ui.NeedSource">请先连接游戏或打开录像</sys:String>
   <sys:String x:Key="Ui.Calibration">画面校准</sys:String>
-  <sys:String x:Key="Ui.RegionHint">选中要调整的区域，在左侧按住鼠标拖出新框。先框好整幅牌桌，排除黑边，再微调局部。</sys:String>
+  <sys:String x:Key="Ui.RegionHint">选中要调整的区域，在左侧按住鼠标拖出新框。先框好“整幅牌桌·识别区域”排除黑边，再微调局部；手动框选后会自动替代黑边检测。</sys:String>
   <sys:String x:Key="Ui.Geometry">左上角位置及宽高</sys:String>
   <sys:String x:Key="Ui.AllAreas">显示所有区域</sys:String>
   <sys:String x:Key="Ui.ResetArea">还原此区域</sys:String>
@@ -166,4 +166,18 @@
   <sys:String x:Key="Ui.AudioHint">不同回合的语音可以同时播放。普通出牌后随机闲聊，间隔至少 12 秒。游戏切到后台、回放暂停或拖动进度时，声音会暂停。</sys:String>
   <sys:String x:Key="Ui.OverlayData">环带斗牌 · 数据</sys:String>
   <sys:String x:Key="Ui.OverlayControls">环带斗牌 · 操作</sys:String>
+  <sys:String x:Key="Ui.LocalMode">本地引擎</sys:String>
+  <sys:String x:Key="Ui.ModeFast">极速 · HyperDou-Net（推荐）</sys:String>
+  <sys:String x:Key="Ui.ModeBalanced">均衡 · 天弈残局搜索（实验）</sys:String>
+  <sys:String x:Key="Ui.ModeStrong">棋力 · 天弈残局推演（实验）</sys:String>
+  <sys:String x:Key="Ui.ModeScore">抢分 · 天弈炸弹感知（实验）</sys:String>
+  <sys:String x:Key="Ui.ModeMaxWp">强力 · HyperDou-Max 胜率搜索（实验）</sys:String>
+  <sys:String x:Key="Ui.ModeMaxAdp">强力 · HyperDou-Max 抢分搜索（实验）</sys:String>
+  <sys:String x:Key="Ui.LocalModeHint">极速只用 HyperDou-Net 先验，延迟最低（约 30–50 ms/步）。天弈三种模式在残局用暗牌采样推演复核先验；HyperDou-Max 两种模式调用官方完整搜索（算牌信念 + 中盘 DAG + 精确残局，约 0.1–2 秒/步），需要额外的运行环境。超时或出错都会自动回退到 HyperDou-Net。</sys:String>
+  <sys:String x:Key="Ui.Region">识别区域</sys:String>
+  <sys:String x:Key="Ui.RegionAuto">自动（避开黑边，居中 16:9）</sys:String>
+  <sys:String x:Key="Ui.RegionManual">手动框选（预选牌桌区域）</sys:String>
+  <sys:String x:Key="Ui.RegionAutoHint">默认自动：每帧检测上下或左右黑边，只识别黑边内的 16:9 牌桌。若自动结果仍有偏差，可改为手动框选。</sys:String>
+  <sys:String x:Key="Ui.PickRegion">框选识别区域…</sys:String>
+  <sys:String x:Key="Ui.ClearRegion">恢复自动</sys:String>
 </ResourceDictionary>

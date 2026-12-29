@@ -7,10 +7,20 @@ namespace Endfield.CardGame.Core;
 
 // Encoding compatible with HyperDou-Net v1.0 pure-play. No simulator state or
 // sampled opponent hands are needed. See tools/export_hyperdou.py.
-public sealed class HyperDouPolicy(string path) : ILocalPolicy
+public sealed class HyperDouPolicy : ILocalPolicy
 {
-    public string Name => "HyperDou-Net";
-    private readonly InferenceSession _model = Inference.Open(path);
+    private readonly bool _jointDecode;
+    public string Name { get; }
+    private readonly InferenceSession _model;
+
+    public HyperDouPolicy(string path, bool jointDecode = false)
+    {
+        _model = Inference.Open(path);
+        _jointDecode = jointDecode;
+        // "HyperDou-Net|decode=joint" is the Arena identity for the experimental
+        // joint-decoding switch; default stays exactly "HyperDou-Net".
+        Name = jointDecode ? "HyperDou-Net|decode=joint" : "HyperDou-Net";
+    }
 
     public BidDecision Bid(Auction auction)
     {
@@ -103,34 +113,60 @@ public sealed class HyperDouPolicy(string path) : ILocalPolicy
         }
     }
 
-    private sealed class Trace(DealStart start)
+    private sealed class Trace
     {
+        private readonly DealStart _start;
         private readonly List<byte> _ranks = [], _state = [];
         private readonly List<long> _positions = [];
         private readonly Cards[] _played = new Cards[3];
         private readonly int[] _bombs = new int[3];
-        private readonly int _role = (3 - (int)start.Landlord) % 3;
+        private readonly int _role;
         private int _turn, _time, _passes = 2;
-        private CardCounts _counts = start.Counts;
+        private CardCounts _counts;
         private Move _rival;
+
+        public Trace(DealStart start)
+        {
+            _start = start;
+            _role = (3 - (int)start.Landlord) % 3;
+            _counts = start.Counts;
+        }
 
         public void RestoreTarget()
         {
-            if (start.Target == null) return;
-            var cards = Cards.Parse(string.Join(" ",start.Target.Cards));
+            if (_start.Target == null) return;
+            var cards = Cards.Parse(string.Join(" ",_start.Target.Cards));
             _rival = Rules.Parse(cards)[0];
-            _passes = start.Passes;
-            if (start.Target.Seat != Seat.Self) _played[(int)start.Target.Seat] = cards;
+            _passes = _start.Passes;
+            if (_start.Target.Seat != Seat.Self) _played[(int)_start.Target.Seat] = cards;
         }
+
+        private Trace(Trace other)
+        {
+            _start = other._start;
+            _ranks = new List<byte>(other._ranks);
+            _state = new List<byte>(other._state);
+            _positions = new List<long>(other._positions);
+            _played = (Cards[])other._played.Clone();
+            _bombs = (int[])other._bombs.Clone();
+            _role = other._role;
+            _turn = other._turn;
+            _time = other._time;
+            _passes = other._passes;
+            _counts = other._counts;
+            _rival = other._rival;
+        }
+
+        public Trace Clone() => new(this);
 
         public void Observe(Prefix prefix)
         {
             _positions.Add(_time++);
-            Cards hand = start.Hand - _played[0];
+            Cards hand = _start.Hand - _played[0];
             for (int r = 0; r < 15; ++r)
             {
                 int hs = hand[r], me = _played[0][r], down = _played[1][r], up = _played[2][r];
-                _ranks.AddRange([(byte)hs, (byte)me, (byte)down, (byte)up, (byte)start.Bottom[r],
+                _ranks.AddRange([(byte)hs, (byte)me, (byte)down, (byte)up, (byte)_start.Bottom[r],
                     (byte)prefix.Picked[r], (byte)_rival.Cards[r], (byte)(Cards.Deck[r] - hs - me - down - up)]);
             }
             int bombs = _bombs.Sum();
@@ -178,8 +214,15 @@ public sealed class HyperDouPolicy(string path) : ILocalPolicy
             Inference.Tensor("positions", _positions.ToArray(), _positions.Count));
     }
 
-    public Move Choose(Position p, Move[] moves, CancellationToken cancel)
+    public Move Choose(Position p, Move[] moves, CancellationToken cancel, TimeSpan? budget = null)
     {
+        cancel.ThrowIfCancellationRequested();
+        // Win/loss Net: a legal whole-hand finish wins immediately in standard rules.
+        // Keep this before model inference (cancellation already observed above).
+        foreach (var move in moves)
+            if (!move.Cards.Empty && move.Cards == p.Hand)
+                return move;
+        if (_jointDecode) return ChooseJoint(p, moves, cancel);
         var trace = new Trace(p.Start);
         if (!p.Full) trace.RestoreTarget();
         foreach (var t in p.History) trace.Replay(t);
@@ -197,6 +240,42 @@ public sealed class HyperDouPolicy(string path) : ILocalPolicy
         }
         cancel.ThrowIfCancellationRequested();
         return candidates.Single().Move;
+    }
+
+    // Experimental joint-probability decoding (ported from review_v3/Program.cs):
+    // argmax over complete legal moves using the same ONNX weights and the same
+    // legal-prefix conditional logits. Shared history observation is cloned per
+    // prefix node; best-first on -log P(prefix) yields the exact joint argmax
+    // among legal moves because each completion adds non-negative cost.
+    private Move ChooseJoint(Position p, Move[] moves, CancellationToken cancel)
+    {
+        var baseTrace = new Trace(p.Start);
+        if (!p.Full) baseTrace.RestoreTarget();
+        foreach (var turn in p.History) baseTrace.Replay(turn);
+        var paths = moves.Select(EncodeMove).ToArray();
+        var queue = new PriorityQueue<(int[] Idx, int[] Seq), double>();
+        queue.Enqueue((Enumerable.Range(0, moves.Length).ToArray(), []), 0);
+        while (queue.TryDequeue(out var node, out double cost))
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (node.Idx.Length == 1) return moves[node.Idx[0]];
+            int depth = node.Seq.Length;
+            var trace = baseTrace.Clone();
+            var prefix = Prefix.Root;
+            foreach (int id in node.Seq)
+            {
+                trace.Observe(prefix);
+                prefix = prefix.Next(id);
+            }
+            trace.Observe(prefix);
+            var logits = trace.Run(_model);
+            var branches = node.Idx.GroupBy(i => paths[i][depth]).OrderBy(g => g.Key).ToArray();
+            double max = branches.Max(g => logits[g.Key]);
+            double logZ = max + Math.Log(branches.Sum(g => Math.Exp(logits[g.Key] - max)));
+            foreach (var g in branches)
+                queue.Enqueue((g.ToArray(), [.. node.Seq, g.Key]), cost + logZ - logits[g.Key]);
+        }
+        throw new InvalidOperationException("No legal move decoded");
     }
 
     public void Dispose() => _model.Dispose();

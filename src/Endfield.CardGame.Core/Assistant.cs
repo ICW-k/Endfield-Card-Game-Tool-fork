@@ -48,6 +48,9 @@ public sealed class Assistant(Decisions engine, bool replay) : IDisposable
     private bool _waiting;
     public bool Automatic => _auto;
     public bool Paused => _paused;
+    // True only while paused because the game window was not in front; lets the
+    // session resume by itself once the player returns to the game.
+    public bool FocusPaused { get; private set; }
     public Position? Position => _tracker.Current;
     public bool HasTransaction => _transaction != null;
     public IReadOnlyList<Position> Corrections => _tracker.Game?.Revisions ?? [];
@@ -56,6 +59,7 @@ public sealed class Assistant(Decisions engine, bool replay) : IDisposable
     {
         _emotes.Cancel();
         CancelPending();
+        FocusPaused = false;
         _paused = true;
         _fault = reason ?? Tr("已暂停，可手动接管", "Paused. You can take over.");
     }
@@ -64,6 +68,7 @@ public sealed class Assistant(Decisions engine, bool replay) : IDisposable
     {
         _emotes.Cancel();
         CancelPending();
+        FocusPaused = false;
         _paused = false;
         _fault = null;
         _tracker.Invalidate();
@@ -219,7 +224,11 @@ public sealed class Assistant(Decisions engine, bool replay) : IDisposable
         ObserveClaim(o);
         var p = _tracker.Push(o);
         bool canInput = authorized && !replay && click != null;
-        if (_auto && !_paused && !canInput) Pause(Tr("窗口失焦，自动已暂停", "Window lost focus. Auto play paused."));
+        if (_auto && !_paused && !canInput)
+        {
+            Pause(Tr("窗口失焦，自动已暂停", "Window lost focus. Auto play paused."));
+            FocusPaused = true;
+        }
         if (_auto && _run != null)
         {
             var navigation = _run.Next(o,p,canInput && !_paused);

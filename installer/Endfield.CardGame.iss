@@ -6,10 +6,10 @@
   #define AppVersion "0.2.6"
 #endif
 #define AppExe "Endfield.CardGame.exe"
-#define ProjectUrl "https://github.com/Dr-hydra/Endfield-Card-Game-Tool"
+#define ProjectUrl "https://github.com/ICW-k/Endfield-Card-Game-Tool-fork"
 
 [Setup]
-AppId=Dr-hydra.Endfield.CardGame
+AppId=ICW-k.Endfield.CardGame
 AppName={cm:ToolName}
 AppVerName={cm:ToolName} {#AppVersion}
 SetupIconFile=..\src\Endfield.CardGame\Cards.ico
@@ -20,7 +20,7 @@ ShowLanguageDialog=auto
 VersionInfoDescription=Endfield Cards Setup
 VersionInfoProductName=Endfield Cards
 AppVersion={#AppVersion}
-AppPublisher=Dr-hydra
+AppPublisher=ICW-k
 AppPublisherURL={#ProjectUrl}
 AppSupportURL={#ProjectUrl}/issues
 DefaultDirName={localappdata}\Programs\Endfield Card Game Tool
@@ -71,7 +71,7 @@ Name: "{autoprograms}\{cm:ToolName}"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\{cm:ToolName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Code]
-function HasDesktop10: Boolean;
+function HasDesktop9: Boolean;
 var
   Names: TArrayOfString;
   I: Integer;
@@ -80,7 +80,7 @@ begin
   if RegGetValueNames(HKLM32,
     'SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App', Names) then
     for I := 0 to GetArrayLength(Names) - 1 do
-      if (Pos('10.0.', Names[I]) = 1) and (Pos('-', Names[I]) = 0) then
+      if (Pos('9.0.', Names[I]) = 1) and (Pos('-', Names[I]) = 0) then
       begin
         Result := True;
         Exit;
@@ -107,8 +107,8 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep = ssPostInstall) and not WizardSilent then begin
-    if not HasDesktop10 then
-      OfferDownload('.NET 10 Desktop Runtime x64', 'https://dotnet.microsoft.com/' + CustomMessage('MicrosoftLocale') + '/download/dotnet/10.0');
+    if not HasDesktop9 then
+      OfferDownload('.NET 9 Desktop Runtime x64', 'https://dotnet.microsoft.com/' + CustomMessage('MicrosoftLocale') + '/download/dotnet/9.0');
     if not HasCppRuntime then
       OfferDownload(CustomMessage('CppRuntime'), 'https://learn.microsoft.com/' + CustomMessage('MicrosoftLocale') + '/cpp/windows/latest-supported-vc-redist');
   end;

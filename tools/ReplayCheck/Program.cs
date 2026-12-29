@@ -36,7 +36,7 @@ if (args is ["image", var screenshot])
 {
     using var picture = Cv2.ImRead(screenshot);
     var o = new Recognizer().Read(picture, 1, TimeSpan.Zero, new());
-    Console.WriteLine($"{o.Stage} {o.Landlord} {o.Bottom} {o.Counts} h{o.Hand} s{o.Selected} {o.Clock?.ToString() ?? "."}:{o.Seconds} {o.Desks[0]} {o.Desks[1]} {o.Desks[2]} {(o.PlayLit ? "ON" : o.PlayVisible ? "off" : ".")} {o.Pass} {o.Confidence:F2} {o.Warning}");
+    Console.WriteLine($"{o.Stage}/{o.Entry} {o.Landlord} {o.Bottom} {o.Counts} h{o.Hand} s{o.Selected} {o.Clock?.ToString() ?? "."}:{o.Seconds} {o.Desks[0]} {o.Desks[1]} {o.Desks[2]} {(o.PlayLit ? "ON" : o.PlayVisible ? "off" : ".")} {o.Pass} {o.Confidence:F2} {o.Warning} entry@{o.EntryPoint}");
     return;
 }
 
@@ -102,8 +102,39 @@ if (args is ["capture", var file])
 }
 
 
-if (args is ["policies", var models, var count, ..])
+if (args is ["arena", var arenaModels, var dealsText, var candidate, ..])
+{
+    if (args.Length > 5)
+    {
+        Console.Error.WriteLine("arena <model-folder> <deals> <candidate> [baseline]  (too many arguments)");
+        Environment.ExitCode = 2;
+        return;
+    }
+    Arena.Run(arenaModels, int.Parse(dealsText), candidate, args.ElementAtOrDefault(4) ?? "hyper");
+}
+else if (args is ["verify-jsonl", var jsonlPath])
+{
+    Environment.ExitCode = ArenaCheck.Run(jsonlPath);
+}
+else if (args is ["fork", var forkModels, var candJsonl, var refJsonl, var seedText, var dealText, var variantText, ..])
+{
+    int repeats = args.Length > 8 ? int.Parse(args[8]) : 1;
+    try
+    {
+        Environment.ExitCode = ArenaFork.Run(forkModels, candJsonl, refJsonl, int.Parse(seedText), int.Parse(dealText), int.Parse(variantText), repeats);
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine("fork failed: " + ex.Message);
+        Environment.ExitCode = 1;
+    }
+}
+else if (args is ["policies", var models, var count, ..])
     PolicyCheck.Run(models, int.Parse(count), args.ElementAtOrDefault(3));
+else if (args is ["probe-finish", var probeModels])
+    Environment.ExitCode = FinishProbe.Run(probeModels);
+else if (args is ["probe-joint", var probeJointModels])
+    Environment.ExitCode = FinishProbe.RunJoint(probeJointModels);
 else
 {
     Console.Error.WriteLine("""
@@ -114,7 +145,12 @@ else
         frame <video> <time seconds> <frame.png>
         capture <frame.png>
         bid <model-folder> <17 cards> <left 1|0|?> <right 1|0|?>
+        arena <model-folder> <deals> <candidate> [baseline]
+        verify-jsonl <arena.jsonl>
+        fork <model-folder> <cand.jsonl> <ref.jsonl> <seed> <deal> <variant> [repeats]
         policies <model-folder> <deals> [trace.jsonl]
+        probe-finish <model-folder>
+        probe-joint <model-folder>
         """);
     Environment.ExitCode = 2;
 }

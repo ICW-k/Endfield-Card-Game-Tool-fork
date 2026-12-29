@@ -17,7 +17,7 @@ public readonly record struct ClickIntent(CommandKind Kind, PointF Point, int? R
     }
 }
 
-public sealed record Selection(VersionKey Version, Move Move, string Engine, TimeSpan Elapsed)
+public sealed record Selection(VersionKey Version, Move Move, string Engine, TimeSpan Elapsed, string? Detail = null)
 {
     public string Explanation(Position p)
     {

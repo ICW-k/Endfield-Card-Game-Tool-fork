@@ -20,7 +20,7 @@
   <sys:String x:Key="Ui.OptionalSupport">Donations are optional. All features are free.</sys:String>
   <sys:String x:Key="Ui.NeedSource">Connect to a game or open a replay</sys:String>
   <sys:String x:Key="Ui.Calibration">Calibrate</sys:String>
-  <sys:String x:Key="Ui.RegionHint">Pick a region, then drag a box on the left. Start with the full table, excluding black bars. Adjust smaller regions as needed.</sys:String>
+  <sys:String x:Key="Ui.RegionHint">Pick a region, then drag a box on the left. Start with the full table / recognition area (excluding black bars), then adjust smaller regions. A manual box replaces black-bar detection.</sys:String>
   <sys:String x:Key="Ui.Geometry">Top left, width and height</sys:String>
   <sys:String x:Key="Ui.AllAreas">Show all regions</sys:String>
   <sys:String x:Key="Ui.ResetArea">Reset region</sys:String>
@@ -166,4 +166,18 @@
   <sys:String x:Key="Ui.AudioHint">Voices can overlap. Random chat plays after regular moves, at least 12 seconds apart. Audio pauses when the game loses focus or you pause or seek in a replay.</sys:String>
   <sys:String x:Key="Ui.OverlayData">Endfield Cards · Stats</sys:String>
   <sys:String x:Key="Ui.OverlayControls">Endfield Cards · Controls</sys:String>
+  <sys:String x:Key="Ui.LocalMode">Local engine</sys:String>
+  <sys:String x:Key="Ui.ModeFast">Turbo · HyperDou-Net (recommended)</sys:String>
+  <sys:String x:Key="Ui.ModeBalanced">Balanced · Tianyi endgame search (experimental)</sys:String>
+  <sys:String x:Key="Ui.ModeStrong">Strong · Tianyi endgame rollouts (experimental)</sys:String>
+  <sys:String x:Key="Ui.ModeScore">Score · Tianyi bomb-aware (experimental)</sys:String>
+  <sys:String x:Key="Ui.ModeMaxWp">Power · HyperDou-Max win-rate search (experimental)</sys:String>
+  <sys:String x:Key="Ui.ModeMaxAdp">Power · HyperDou-Max score search (experimental)</sys:String>
+  <sys:String x:Key="Ui.LocalModeHint">Turbo uses only the HyperDou-Net prior: lowest latency (about 30–50 ms/move). The three Tianyi modes re-check the prior with determinized endgame rollouts. The two HyperDou-Max modes call the official full search (belief + midgame DAG + exact endgame, about 0.1–2 s/move) and need an extra runtime. Timeouts or errors fall back to HyperDou-Net automatically.</sys:String>
+  <sys:String x:Key="Ui.Region">Recognition area</sys:String>
+  <sys:String x:Key="Ui.RegionAuto">Automatic (skip black bars, center 16:9)</sys:String>
+  <sys:String x:Key="Ui.RegionManual">Manual (preset the table region)</sys:String>
+  <sys:String x:Key="Ui.RegionAutoHint">Automatic by default: black bars on any edge are detected each frame and only the 16:9 table inside them is read. Switch to manual if the automatic result is still off.</sys:String>
+  <sys:String x:Key="Ui.PickRegion">Pick recognition area…</sys:String>
+  <sys:String x:Key="Ui.ClearRegion">Back to automatic</sys:String>
 </ResourceDictionary>
