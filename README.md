@@ -10,8 +10,8 @@
 
 | 文件 | 大小 | 说明 |
 | --- | ---: | --- |
-| **[绿色版主包](https://github.com/ICW-k/Endfield-Card-Game-Tool-fork/releases/download/v0.2.6-tianyi.1/Tianyi-Doudizhu-Assistant-v0.2.6-portable-win-x64.zip)** | 约 217 MiB | 完整解压到独立目录，运行 `Endfield.CardGame.exe`。请保留 `Models`、`Music`、`Soundboard` 文件夹和所有 DLL。 |
-| **[HyperDou-Max 附加包](https://github.com/ICW-k/Endfield-Card-Game-Tool-fork/releases/download/v0.2.6-tianyi.1/Tianyi-Doudizhu-Assistant-v0.2.6-max-addon.zip)** | 约 57 MiB | 可选，仅用于两种 Max 实验模式，见下文「Max 附加包」。 |
+| **[绿色版主包](https://github.com/ICW-k/Endfield-Card-Game-Tool-fork/releases/download/v0.2.6-tianyi.1/Tianyi-Doudizhu-Assistant-v0.2.6-portable-win-x64.zip)** | 约 86 MiB（解压后约 160 MiB） | 完整解压到独立目录，运行 `Endfield.CardGame.exe`。请保留 `Models`、`Music`、`Soundboard` 文件夹和所有 DLL。 |
+| **[HyperDou-Max 附加包](https://github.com/ICW-k/Endfield-Card-Game-Tool-fork/releases/download/v0.2.6-tianyi.1/Tianyi-Doudizhu-Assistant-v0.2.6-max-addon.zip)** | 约 49 MiB（解压后约 57 MiB） | 可选，仅用于两种 Max 实验模式，见下文「Max 附加包」。 |
 | [SHA256SUMS.txt](https://github.com/ICW-k/Endfield-Card-Game-Tool-fork/releases/download/v0.2.6-tianyi.1/SHA256SUMS.txt) | — | 校验和。 |
 
 主包内置 HyperDou-Net 1.0、DouZero-ADP / DouZero-WP 残局推演模型和 CPU 推理库，解压即可使用，**不需要** Max 附加包。本 fork 不发布安装版 EXE；`installer/` 目录只保留 Inno Setup 源码，可按需自行构建。GitHub 发布页中的 `Source code` 仅供开发者构建。
