@@ -14,8 +14,23 @@ public partial class HudView : System.Windows.Controls.UserControl
 {
     private bool? _dark;
     private VersionKey? _displayed;
-    private bool _unplayed, _english;
+    private bool _unplayed, _english, _watchOption = true;
     private readonly List<Path> _arrows = [];
+    private static readonly Brush AccentFill = Frozen(0xFF, 0xF2, 0x00);
+    private static readonly Brush ActiveBorder = Frozen(0x8C, 0xFF, 0xF2, 0x00);
+    private static readonly Brush MutedBorder = Frozen(0x38, 0xFF, 0xFF, 0xFF);
+    private static readonly Brush MutedDot = Frozen(0x8E, 0x92, 0x98);
+    private static readonly Brush WhiteText = Frozen(0xFA, 0xFA, 0xF8);
+    private static readonly Brush MutedText = Frozen(0xC9, 0xCB, 0xD0);
+    private static readonly Brush SubText = Frozen(0xB9, 0xBC, 0xC2);
+
+    private static Brush Frozen(byte r, byte g, byte b) => Frozen(r, g, b, 0xFF);
+    private static Brush Frozen(byte a, byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        brush.Freeze();
+        return brush;
+    }
 
     public HudView() => InitializeComponent();
 
@@ -46,17 +61,38 @@ public partial class HudView : System.Windows.Controls.UserControl
         Place(LeftPanel,layout, true, left,202);
         Place(RightPanel,layout,false,show,details ? 202 : 70);
         Ranks.Visibility = details ? Visibility.Visible : Visibility.Collapsed;
-        if (p?.Version != _displayed || m.Options.ShowUnplayed != _unplayed || _english != English)
+        bool farmer = p != null && p.Landlord != Seat.Self;
+        bool playing = stage == Stage.Playing && p != null && !p.Finished;
+        bool showWarn = playing && !folded && !m.Options.Compact && m.Options.PartnerWatch && farmer && m.Watch is { Triggered: true };
+        TopWarn.Visibility = showWarn ? Visibility.Visible : Visibility.Collapsed;
+        if (showWarn)
+        {
+            var w = m.Watch!;
+            TopWarnText.Text = Tr($"弱搭档 ×{w.Count}", $"Weak partner ×{w.Count}");
+            var turns = string.Join(English ? ", " : "、", w.Events.Select(e => e.TurnNumber));
+            TopWarn.ToolTip = Tr($"搭档疑似弱搭档 · 已 {w.Count} 次给地主递小牌（第 {turns} 手）· 仅提示，不自动接管",
+                $"Partner looks weak · led small cards into the landlord {w.Count}× (turns {turns}) · hint only");
+        }
+        if (p?.Version != _displayed || m.Options.ShowUnplayed != _unplayed || _english != English || _watchOption != m.Options.PartnerWatch)
         {
             _english = English;
+            _watchOption = m.Options.PartnerWatch;
             _displayed = p?.Version;
             _unplayed = m.Options.ShowUnplayed;
-            CountsTitle.Text = _unplayed ? Tr("全场未出", "Unplayed") : Tr("两家余牌", "Other hands");
+            CountsTitle.Text = p is { Full: false } ? Tr("记录不全", "Incomplete") :
+                _unplayed ? Tr("全场未出", "Unplayed") : Tr("两家余牌", "Other hands");
             Total.Text = m.Total ?? "—";
             LeftStatus.Text = p == null ? "" : !p.Full ? Tr("记录不全", "Incomplete") : (English ? $"Warlord · {p.Landlord.Label()}" : $"军阀 · {p.Landlord.Label()}");
-            History.ItemsSource = p?.History.Reverse().Take(4).Select(t => new
+            var flagged = farmer && m.Options.PartnerWatch && m.Watch is { } watch
+                ? watch.Events.Select(e => e.TurnNumber).ToHashSet() : [];
+            History.ItemsSource = p?.History.Reverse().Take(4).Select(t =>
             {
-                t.Number, Player = t.Seat.Label(), Passed = t.Cards.Empty, Move = t.Cards.Display(t.Cards.Count < 5 ? "  " : "")
+                bool flag = flagged.Contains(t.Number);
+                return new
+                {
+                    t.Number, Player = t.Seat.Label(), Passed = t.Cards.Empty, Move = t.Cards.Display(t.Cards.Count < 5 ? "  " : ""),
+                    Flagged = flag, Note = flag ? Tr("搭档领出小牌 · 地主为下家（给地主递牌）", "Partner led small into the landlord") : null
+                };
             }).ToList();
             var counts = _unplayed ? p?.Unplayed : p?.Outside;
             Ranks.ItemsSource = Enumerable.Range(0,15).Reverse().Select(r => new
@@ -88,6 +124,29 @@ public partial class HudView : System.Windows.Controls.UserControl
                 }
         }
         for (int i=visible;i<_arrows.Count;i++) _arrows[i].Visibility = Visibility.Collapsed;
+        UpdateHintTag(m, p, stage, folded);
+    }
+
+    private void UpdateHintTag(TableDisplay m, Position? p, Stage? stage, bool folded)
+    {
+        // Active-play hints now live in the strip directly above the bottom toolbar.
+        HintTag.Visibility = Visibility.Collapsed;
+    }
+
+    // Top edge of the right-hand remaining panel as a fraction of the client
+    // height (1 when that panel would be hidden); lets the partner panel avoid it.
+    internal static double RightPanelTop(Layout layout, bool details)
+    {
+        var frame = layout.Get(Area.Frame);
+        var info = layout.Get(Area.RightInfo);
+        var button = layout.Get(Area.Play);
+        var hand = layout.Get(Area.Hand);
+        double height = details ? 202 : 70;
+        double low = (info.Y + info.Height)*900 + 13, high = button.Y*900 - 10;
+        double width = (frame.X + frame.Width - hand.X - hand.Width)*1600;
+        double scale = Math.Min(1, Math.Min((high-low)/height, (width-32)/244));
+        if (scale <= .6) return 1;
+        return Math.Clamp((low + high - height*scale)/2 / 900, 0, 1);
     }
 
     private static void Place(Border panel, Layout layout, bool left, bool visible, double height)

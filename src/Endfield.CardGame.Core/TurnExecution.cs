@@ -19,6 +19,13 @@ public readonly record struct ClickIntent(CommandKind Kind, PointF Point, int? R
 
 public sealed record Selection(VersionKey Version, Move Move, string Engine, TimeSpan Elapsed, string? Detail = null)
 {
+    // Hint metadata (only filled in hints / active-play modes; auto play leaves these empty).
+    public bool ActiveHint { get; init; }
+    public bool PassPreferred { get; init; }
+    public double PassProbability { get; init; }
+    public double MoveProbability { get; init; }
+    public HintOption[] Ranked { get; init; } = [];
+
     public string Explanation(Position p)
     {
         if (Move.Kind == Kind.Pass)

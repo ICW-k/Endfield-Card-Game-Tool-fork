@@ -10,11 +10,13 @@
 
 | 文件 | 大小 | 说明 |
 | --- | ---: | --- |
-| **[绿色版主包](https://github.com/ICW-k/Endfield-Card-Game-Tool-fork/releases/download/v0.2.6-tianyi.1/Tianyi-Doudizhu-Assistant-v0.2.6-portable-win-x64.zip)** | 约 86 MiB（解压后约 160 MiB） | 完整解压到独立目录，运行 `Endfield.CardGame.exe`。请保留 `Models`、`Music`、`Soundboard` 文件夹和所有 DLL。 |
-| **[HyperDou-Max 附加包](https://github.com/ICW-k/Endfield-Card-Game-Tool-fork/releases/download/v0.2.6-tianyi.1/Tianyi-Doudizhu-Assistant-v0.2.6-max-addon.zip)** | 约 49 MiB（解压后约 57 MiB） | 可选，仅用于两种 Max 实验模式，见下文「Max 附加包」。 |
-| [SHA256SUMS.txt](https://github.com/ICW-k/Endfield-Card-Game-Tool-fork/releases/download/v0.2.6-tianyi.1/SHA256SUMS.txt) | — | 校验和。 |
+| **[绿色版主包](https://github.com/ICW-k/Endfield-Card-Game-Tool-fork/releases/download/v0.2.6-tianyi.2/Tianyi-Doudizhu-Assistant-v0.2.6-portable-win-x64.zip)** | 约 86 MiB（解压后约 160 MiB） | 完整解压到独立目录，运行 `Endfield.CardGame.exe`。请保留 `Models`、`Music`、`Soundboard` 文件夹和所有 DLL。 |
+| **[HyperDou-Max 附加包](https://github.com/ICW-k/Endfield-Card-Game-Tool-fork/releases/download/v0.2.6-tianyi.2/Tianyi-Doudizhu-Assistant-v0.2.6-max-addon.zip)** | 约 49 MiB（解压后约 57 MiB） | 可选，仅用于两种 Max 实验模式，见下文「Max 附加包」。 |
+| [SHA256SUMS.txt](https://github.com/ICW-k/Endfield-Card-Game-Tool-fork/releases/download/v0.2.6-tianyi.2/SHA256SUMS.txt) | — | 校验和。 |
 
 主包内置 HyperDou-Net 1.0、DouZero-ADP / DouZero-WP 残局推演模型和 CPU 推理库，解压即可使用，**不需要** Max 附加包。本 fork 不发布安装版 EXE；`installer/` 目录只保留 Inno Setup 源码，可按需自行构建。GitHub 发布页中的 `Source code` 仅供开发者构建。
+
+本次 `v0.2.6-tianyi.2` 相对 `v0.2.6-tianyi.1`：新增**搭档辅助**（弱搭档警示、搭档手牌速记小窗、仅提示模式的「主动出牌」提示，见下文）；修复手牌 `10` 漏检、王牌误读与牌局记录卡滞（持续不一致时自动重锚）；重锚后的部分局会携带此前已统计的出牌/炸弹/回合数；以及非 16:9 回放预览、操作条位置归一化、搭档小窗避让右栏等界面修复。完整改动见 [FORK_NOTES.md](FORK_NOTES.md)。
 
 - **运行环境**　Windows 10 版本 2004 或更高版本、Windows 11，x64。缺少依赖时请安装 [.NET 9 桌面运行时 x64](https://dotnet.microsoft.com/zh-cn/download/dotnet/9.0) 和 [Microsoft Visual C++ x64 运行库](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)。
 - **启动权限**　助手启动时会请求管理员权限，以便向同样以管理员身份运行的游戏发送鼠标输入。当前发布包未做代码签名，请从本仓库下载。
@@ -35,6 +37,7 @@ The bundled voices are in Chinese. Recognition has been checked against Chinese 
 | 你想做什么 | 操作 |
 | --- | --- |
 | 只看建议 | 保持「仅提示」。黄色标记指向推荐牌，左右面板显示出牌记录和余牌统计。 |
+| 看模型首选但仍自己出牌 | 保持「仅提示」，点操作条模式按钮切到「主动出牌」。模型本意是过牌时，额外列出非过牌首选 ①②③ 与概率；出不出由你决定，不会自动点击。详见「搭档辅助」。 |
 | 自动打完当前局 | 点击「开启本局自动」。助手会处理叫抢、逐张选牌、核对、出牌和过牌，结算后停止。 |
 | 连续打几局 | 在「局数」填入正整数，点「开始连打」，然后切回游戏。助手会选择三人环带斗牌、匹配并在结算后续局，达到局数后停止。 |
 | 复盘本地录像 | 点「打开录像」。可以暂停、倍速、拖动进度和查看叠加层。回放不会发送鼠标输入。 |
@@ -84,6 +87,14 @@ powershell -ExecutionPolicy Bypass -File .\Setup-MaxRuntime.ps1
 dotnet run -c Release --project tools/ReplayCheck -- arena artifacts/Models 12 tianyi2 hyper
 dotnet run -c Release --project tools/ReplayCheck -- arena artifacts/Models 48 max_wp hyper
 ```
+
+## 搭档辅助（仅拓荒者）
+
+「设置 → 搭档辅助（仅拓荒者）」提供只提示、不改变引擎的辅助，默认开启，关闭后悬浮层立即隐藏对应元素。仅农民（拓荒者）视角生效；自动出牌仍由 HyperDou-Net + 正式清手保护决定，行为与延迟不变。
+
+- **弱搭档警示**　统计搭档领出小牌（单张/对子/三张最大点数 ≤10，或 ≤5 张顺子 / ≤3 连对且最大 ≤10）且地主为其下家的情况：累计 2 次，或残局地主 ≤5 张时 1 次，即触发。顶栏显示 `弱搭档 ×N`、历史行高亮，操作条下方出现警示条，可一键「转主动出牌 / 开启主动出牌 / 关闭」。只提示，不暂停、不接管。
+- **搭档手牌速记小窗**　农民且对局进行中显示的无激活置顶小窗（可拖动、可折叠成 48×48 方块、不抢焦点）。按点数记录地主/搭档的「最大牌」「至少」「确定」约束并自动反推；最大牌快捷项取自当前余牌、只列到 9；黄底=你确定、黄框=推算、红=冲突；`—` 只撤销最大牌约束，`清空` 恢复全部默认。记录只保存在本机，不写入日志，也不上传。
+- **仅提示模式的「主动出牌」**　操作条模式按钮在 仅提示 / 主动出牌 / 本局自动 间切换。主动出牌下，若模型本意是过牌，用同一遍 HyperDou-Net 权重对非过牌合法候选做受限前缀搜索（最多 24 次前向），在操作条上方列出首选 ①②③ 与概率，以及模型本意（不出 X%）。概率是同一轮 masked-softmax 的相对倾向，不是胜率；出不出由你手动决定，不会自动点击；清手保护优先，合法整手直接提示出完。
 
 ## 战术表情
 
@@ -135,7 +146,7 @@ dotnet run -c Release --project tools/ReplayCheck -- arena artifacts/Models 48 m
 
 ## 决策与隐私
 
-- **本地 AI**　默认使用 HyperDou-Net 1.0，在 CPU 上离线运行，无需配置密钥。模型叫分为正时争夺，零分时放弃。首次叫抢沿用原逻辑。确认本人已参与争夺、同一手牌再次轮到自己时，如果两家都已争夺，助手将这两次争夺合并为一次 1 分叫牌交给模型评估。模型可选放弃、2 分或 3 分。轮到自己且已有合法动作能一次出完整手牌时，正式清手保护直接出牌，不再经过模型。
+- **本地 AI**　默认使用 HyperDou-Net 1.0，在 CPU 上离线运行，无需配置密钥。模型叫分为正时争夺，零分时放弃。首次叫抢沿用原逻辑。确认本人已参与争夺、同一手牌再次轮到自己时，如果两家都已争夺，助手将这两次争夺合并为一次 1 分叫牌交给模型评估。模型可选放弃、2 分或 3 分。轮到自己且已有合法动作能一次出完整手牌时，正式清手保护直接出牌，不再经过模型。仅提示模式的「主动出牌」提示复用同一权重做受限前缀搜索，不增加模型、不上传额外数据；搭档手牌速记只保存在本机。
 - **云端 AI**　在「设置」填写接口地址、协议、模型名和密钥。支持 Chat Completions 和 Responses，服务须支持严格 JSON Schema。可用虚构牌局测试兼容性。云端失败时会暂停，不会自动切换模型。
 - **数据范围**　云端仅接收决策需要的手牌、公开局面和候选动作，不上传画面、昵称或 UID。密钥按服务地址保存在 Windows 凭据管理器。使用前请核对服务商的数据政策与费用。
 - **出牌节奏**　每个本人回合在首次选牌或过牌前随机等待 500–1500 毫秒。可在设置中修改范围，两项都填 0 即可关闭。倒计时紧张时会缩短或跳过等待。
@@ -169,7 +180,7 @@ dotnet run -c Release --project tools/ReplayCheck -- arena artifacts/Models 48 m
 
 [规格书](Skydive/斗地主悬浮助手规格书-v2.md) · [回放标注](Skydive/斗地主回放标注.json) · [第三方组件与模型来源](THIRD-PARTY.md)
 
-当前源码 `dotnet test Endfield.CardGame.slnx -c Release` 通过 163 项自动化测试（Core/UI 152 项，Cloud 11 项）；上游 v0.2.6 发布时为 126 项。三局中英文录像标注数据共 87 次行动，覆盖座位、牌面、余数和播报事件。录像和模拟输入无法覆盖所有实机环境，画面遮挡、非标准宽高比和游戏更新仍可能造成误识别。
+当前源码 `dotnet test Endfield.CardGame.slnx -c Release` 通过 205 项自动化测试（Core/UI 194 项，Cloud 11 项，0 失败）；上游 v0.2.6 发布时为 126 项。三局中英文录像标注数据共 87 次行动，覆盖座位、牌面、余数和播报事件。录像和模拟输入无法覆盖所有实机环境，画面遮挡、非标准宽高比和游戏更新仍可能造成误识别。
 
 <details>
 <summary>从源码构建 Windows x64 版本</summary>

@@ -7,5 +7,6 @@
   <ItemGroup>
     <ProjectReference Include="../Endfield.CardGame.Cloud/Endfield.CardGame.Cloud.csproj" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <InternalsVisibleTo Include="Endfield.CardGame.Tests" />
   </ItemGroup>
 </Project>

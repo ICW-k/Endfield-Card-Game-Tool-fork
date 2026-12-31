@@ -47,7 +47,8 @@ public sealed class Decisions(string modelFolder, HttpClient http, Func<CloudOpt
     private readonly object _sync = new();
     private bool _disposed;
 
-    public async Task<Selection> PickAsync(Position p, DecisionOptions options, TimeSpan? remaining, CancellationToken cancel)
+    public async Task<Selection> PickAsync(Position p, DecisionOptions options, TimeSpan? remaining, CancellationToken cancel,
+        PickHint hint = PickHint.None)
     {
         var start = Stopwatch.GetTimestamp();
         var moves = p.Legal();
@@ -57,6 +58,9 @@ public sealed class Decisions(string modelFolder, HttpClient http, Func<CloudOpt
         Move move;
         string engine;
         string? detail = null;
+        bool activeHint = false, passPreferred = false;
+        double passProbability = 0, moveProbability = 0;
+        HintOption[] ranked = [];
         if (options.Cloud)
         {
             var remote = options.Remote;
@@ -99,8 +103,25 @@ public sealed class Decisions(string modelFolder, HttpClient http, Func<CloudOpt
                 {
                     local = LoadLocal(mode);
                 }
-                move = local.Choose(p, moves, cancel, budget);
-                engine = local.Name;
+                if (hint != PickHint.None && local is HyperDouPolicy hyper)
+                {
+                    // Hints / active-play modes: same ONNX model, same session. Auto play
+                    // (hint None) never enters this branch, so its fast path is unchanged.
+                    var hc = hyper.ChooseHint(p, moves, cancel, hint == PickHint.Active);
+                    move = hc.Move;
+                    engine = hyper.Name;
+                    ranked = hc.Ranked;
+                    passProbability = hc.PassProbability;
+                    moveProbability = hc.MoveProbability;
+                    passPreferred = hc.PassPreferred;
+                    activeHint = hint == PickHint.Active;
+                    detail = hint == PickHint.Active ? "active" : "hint";
+                }
+                else
+                {
+                    move = local.Choose(p, moves, cancel, budget);
+                    engine = local.Name;
+                }
                 if (local is TianyiPolicy { LastReport: { } report } && report.Note is "pimc" or "timeout-fallback" or "error-fallback")
                     detail = $"{report.Note} q=[{string.Join(",", report.Scores)}] {report.Worlds}w";
                 else if (local is MaxPolicy { LastNote: { } note })
@@ -111,7 +132,11 @@ public sealed class Decisions(string modelFolder, HttpClient http, Func<CloudOpt
         }
         cancel.ThrowIfCancellationRequested();
         if (!moves.Contains(move)) throw new InvalidDataException(Tr("无法匹配当前合法动作。", "No matching legal move."));
-        return new(p.Version, move, engine, Stopwatch.GetElapsedTime(start), detail);
+        return new(p.Version, move, engine, Stopwatch.GetElapsedTime(start), detail)
+        {
+            ActiveHint = activeHint, PassPreferred = passPreferred, PassProbability = passProbability,
+            MoveProbability = moveProbability, Ranked = ranked
+        };
     }
 
     // Loading the CPU session is expensive. Start on connection, before the first turn.

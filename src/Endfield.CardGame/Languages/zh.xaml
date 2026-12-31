@@ -180,4 +180,8 @@
   <sys:String x:Key="Ui.RegionAutoHint">默认自动：每帧检测上下或左右黑边，只识别黑边内的 16:9 牌桌。若自动结果仍有偏差，可改为手动框选。</sys:String>
   <sys:String x:Key="Ui.PickRegion">框选识别区域…</sys:String>
   <sys:String x:Key="Ui.ClearRegion">恢复自动</sys:String>
+  <sys:String x:Key="Ui.PartnerSection">搭档辅助（仅拓荒者）</sys:String>
+  <sys:String x:Key="Ui.PartnerWatch">弱搭档警示（仅提示，不自动接管）</sys:String>
+  <sys:String x:Key="Ui.PartnerMemo">搭档手牌速记小窗（可拖动、可折叠 1:1、不抢焦点）</sys:String>
+  <sys:String x:Key="Ui.PartnerHint">仅拓荒者生效。警示只统计搭档领出小牌给地主的情况；小窗只记录并推算地主余牌，不会改变自动出牌引擎（仍为 HyperDou-Net + 清手保护）。关闭后悬浮层不显示对应元素，设置立即生效。</sys:String>
 </ResourceDictionary>

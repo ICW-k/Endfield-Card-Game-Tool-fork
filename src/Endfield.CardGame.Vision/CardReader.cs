@@ -12,9 +12,10 @@ internal sealed class CardReader(Mat frame, Mat green, Layout layout)
         public double X => Box.X + Box.Width * 0.5;
     }
 
-    private List<Glyph> Scan(Rect search, int top, int tolerance, int height, bool hand = false, int? cut = null)
+    private List<Glyph> Scan(Rect search, int top, int tolerance, int height, bool hand = false, int? cut = null, int? classifyCut = null)
     {
         int dark = cut ?? (hand ? 109 : 125);
+        int classifyDark = classifyCut ?? dark;
         int maxH = height + Math.Max(3, height / 7);
         var found = GlyphReader.Components(green, search, false, dark, height / 2 - 2, maxH)
             .Where(r => (Math.Abs(r.Y - top) <= tolerance || hand && Math.Abs(r.Y - top + 23) <= tolerance)
@@ -35,6 +36,22 @@ internal sealed class CardReader(Mat frame, Mat green, Layout layout)
                 if (above.Mean().Val0 < 161) continue;
                 using var below = green[new Rect(box.X, box.Bottom + 1, box.Width, box.Height + 2)];
                 if (below.Mean().Val0 > 212) continue;
+                // A real joker prints its rank as a vertical letter stack; a
+                // clipped fragment of a normal desk card must not read as a joker.
+                int chain = 0;
+                double cx = box.X + box.Width * 0.5;
+                var column = new Rect(box.X - 12, box.Y, box.Width + 24, Math.Max(1, search.Bottom - box.Y));
+                foreach (var r in GlyphReader.Components(green, column, false, dark,
+                    Math.Max(4, box.Height / 2), Math.Max(box.Height, height)))
+                {
+                    if (r.Y <= box.Y + 2) continue;
+                    double rcx = r.X + r.Width * 0.5;
+                    if (Math.Abs(rcx - cx) > 8) continue;
+                    if (r.Width < box.Width * 0.5 || r.Width > box.Width * 2 + 6) continue;
+                    if (r.Height < box.Height * 0.45 || r.Height > box.Height * 1.8) continue;
+                    chain++;
+                }
+                if (chain < 2) continue;
                 using var letter = frame[box];
                 var color = letter.Mean();
                 int joker = color.Val2 - color.Val1 > 27 ? Cards.Big : Cards.Small;
@@ -53,7 +70,7 @@ internal sealed class CardReader(Mat frame, Mat green, Layout layout)
                 }
             }
             if (box.Width < box.Height * 0.45) continue;
-            int rank = GlyphReader.Classify(green, box, false, dark, out double confidence);
+            int rank = GlyphReader.Classify(green, box, false, classifyDark, out double confidence);
             if (confidence >= 0.50) result.Add(new(rank, box, confidence));
         }
         return result.OrderBy(g => g.X).ToList();
@@ -68,25 +85,69 @@ internal sealed class CardReader(Mat frame, Mat green, Layout layout)
         return Combine(glyphs);
     }
 
-    public (Cards? Hand, CardSlot[] Slots) Hand(int count)
+    public (Cards? Hand, CardSlot[] Slots, string? Issue) Hand(int count)
     {
-        var glyphs = Scan(new(428,647,1064,138), 694, 6, 43, true);
-        if (count == 0 && glyphs.Count == 0) return (default(Cards), []);
-        if (count > 0 && glyphs.Count != count || glyphs.Count is < 1 or > 20) return (null, []);
-        // A centered row fans out up to its maximum width; the last card has a full face.
-        double span = Math.Min(850, (glyphs.Count - 1) * 55);
-        List<CardSlot> slots = [];
-        for (int i = 0; i < glyphs.Count; i++)
+        // Adjacent 10s can touch at the default threshold on some rendered frames;
+        // retry with darker component cuts (classification keeps 109) before failing.
+        string? primary = null;
+        foreach (int componentCut in new[] { 109, 100, 95, 90, 85 })
         {
-            var g = glyphs[i];
-            var expectedX = 930 - span/2 + i * span / Math.Max(1, glyphs.Count - 1);
-            if (Math.Abs(g.X - expectedX) > 18 || i > 0 && glyphs[i - 1].Rank < g.Rank) return (null, []);
-            bool raised = g.Box.Y < 684;
-            slots.Add(new(g.Rank, raised, layout.Map(Area.Hand, g.X, g.Box.Y - 6),
-                layout.Map(Area.Hand, g.X, g.Box.Y + 24), g.Quality));
+            var glyphs = Scan(new(428,647,1064,138), 694, 6, 43, true, componentCut, 109);
+            if (count == 0 && glyphs.Count == 0) return (default(Cards), [], null);
+            string Detail(string why) => $"{why} expected={count} found={glyphs.Count} ranks=[" +
+                string.Join(" ", glyphs.Select(g => Cards.Names[g.Rank])) + "] x=[" +
+                string.Join(" ", glyphs.Select(g => g.X.ToString("0.0"))) + "]";
+            if ((count > 0 && glyphs.Count != count) || glyphs.Count is < 1 or > 20)
+            {
+                primary ??= Detail("glyph-count");
+                continue;
+            }
+            // A centered row fans out up to its maximum width; the last card has a full face.
+            List<CardSlot> slots = [];
+            bool ok = true;
+            string? issue = null;
+            for (int i = 0; i < glyphs.Count; i++)
+            {
+                if (i > 0 && glyphs[i - 1].Rank < glyphs[i].Rank) { ok = false; issue = Detail($"rank-order i={i}"); break; }
+                bool raised = glyphs[i].Box.Y < 684;
+                slots.Add(new(glyphs[i].Rank, raised, layout.Map(Area.Hand, glyphs[i].X, glyphs[i].Box.Y - 6),
+                    layout.Map(Area.Hand, glyphs[i].X, glyphs[i].Box.Y + 24), glyphs[i].Quality));
+            }
+            if (!ok) { primary ??= issue; continue; }
+            bool Aligned(int slotsCount)
+            {
+                double span = Math.Min(850, (slotsCount - 1) * 55);
+                int slot = 0;
+                for (int i = 0; i < glyphs.Count; i++)
+                {
+                    double best = double.MaxValue;
+                    int bestSlot = -1;
+                    for (int j = slot; j < slotsCount && j - i <= 2; j++)
+                    {
+                        var expectedX = 930 - span/2 + j * span / Math.Max(1, slotsCount - 1);
+                        double dev = Math.Abs(glyphs[i].X - expectedX);
+                        if (dev < best) { best = dev; bestSlot = j; }
+                        if (expectedX > glyphs[i].X + 18) break;
+                    }
+                    if (bestSlot < 0 || best > 18) return false;
+                    slot = bestSlot + 1;
+                }
+                return slot - glyphs.Count <= 1;
+            }
+            // A card being played can still occupy its old slot above the row;
+            // try the one-hole (count+1) layout when the plain layout does not fit.
+            if (!Aligned(glyphs.Count) && !Aligned(glyphs.Count + 1))
+            {
+                double span = Math.Min(850, (glyphs.Count - 1) * 55);
+                var expected = 930 - span/2;
+                primary ??= Detail($"x-offset i=0 dev={glyphs[0].X - expected:0.0}");
+                continue;
+            }
+            var cards = Combine(glyphs);
+            if (cards.HasValue) return (cards, slots.ToArray(), null);
+            primary ??= Detail("duplicate-rank");
         }
-        var cards = Combine(glyphs);
-        return cards.HasValue ? (cards, slots.ToArray()) : (null, []);
+        return (null, [], primary ?? "glyph-count");
     }
 
     private static Cards? Combine(IEnumerable<Glyph> glyphs)

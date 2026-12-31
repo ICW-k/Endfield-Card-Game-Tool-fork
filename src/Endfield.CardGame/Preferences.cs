@@ -30,9 +30,19 @@ internal sealed record Preferences
     public SoundOptions Sound { get; init; } = new() { Enabled = Soundboard.HasClips(SoundboardFolder) };
     public bool ShowUnplayed { get; init; }
     public bool LogEnabled { get; init; } = true;
+    // Partner assistance (farmer only). Both are hints / notes; the engine is unchanged.
+    public bool PartnerWatch { get; init; } = true;
+    public bool PartnerMemo { get; init; } = true;
+    public bool PartnerOpen { get; init; } = true;
+    public double PartnerX { get; init; } = .8125;
+    public double PartnerY { get; init; } = .16;
     public double Opacity { get; init; } = .96;
     public double BarX { get; init; } = .5;
     public double BarY { get; init; } = .913;
+    // True when BarX/BarY are fractions of the 16:9 stage (Area.Frame) rather
+    // than of the whole client; null/legacy values are read client-relative
+    // until the next drag saves normalized coordinates.
+    public bool? BarNormalized { get; init; }
     public bool Motion { get; init; } = true;
 
     public static Preferences Read()
@@ -41,8 +51,20 @@ internal sealed record Preferences
         {
             if (!File.Exists(FileName)) return new();
             var prefs = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(FileName));
-            return prefs is { AI.Remote: not null, Layout.Overrides: not null, Opacity: >= .3 and <= 1 }
-                ? prefs with { Sound = prefs.Sound ?? new(), Emotes = prefs.Emotes ?? new() } : new();
+            if (prefs is { AI.Remote: not null, Layout.Overrides: not null, Opacity: >= .3 and <= 1 })
+            {
+                // Migrate the old untouched default (top-right corner covered the
+                // card-type selector): keep a user-dragged position, move the default down.
+                if (Math.Abs(prefs.PartnerX - .8125) < 1e-9 && Math.Abs(prefs.PartnerY - .0444) < 1e-9)
+                    prefs = prefs with { PartnerY = .16 };
+                return prefs with
+                {
+                    Sound = prefs.Sound ?? new(), Emotes = prefs.Emotes ?? new(),
+                    PartnerX = double.IsFinite(prefs.PartnerX) ? Math.Clamp(prefs.PartnerX, 0, 1) : .8125,
+                    PartnerY = double.IsFinite(prefs.PartnerY) ? Math.Clamp(prefs.PartnerY, 0, 1) : .16
+                };
+            }
+            return new();
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { return new(); }
     }

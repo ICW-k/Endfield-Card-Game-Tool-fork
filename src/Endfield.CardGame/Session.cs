@@ -12,7 +12,8 @@ using static Endfield.CardGame.UiText;
 namespace Endfield.CardGame;
 
 internal sealed record ScreenState(AssistantState? Table, BitmapSource? Picture, WindowGeometry Geometry,
-    TimeSpan At, TimeSpan Duration, string Source, string? Message = null, bool Ended = false, Region? Content = null);
+    TimeSpan At, TimeSpan Duration, string Source, string? Message = null, bool Ended = false, Region? Content = null,
+    int CaptureWidth = 0);
 
 internal sealed class Session : IDisposable
 {
@@ -41,6 +42,8 @@ internal sealed class Session : IDisposable
     private bool _arm;
     private bool _resumeFocus;
     private VersionKey? _logged, _recommended;
+    private Guid _watchDeal;
+    private bool _watchLogged;
     private string? _lastAlert;
     private SeriesProgress? _lastRun;
     private Stage? _lastStage;
@@ -49,6 +52,7 @@ internal sealed class Session : IDisposable
     private bool _wasPaused;
     private bool _autoMode;
     private TimeSpan _lastProblem;
+    private int _resyncSerial;
     public SeriesProgress? Series { get { lock (_sync) return _assistant.Series; } }
     private MouseOutput? _mouse;
     public GameWindow? Window { get; }
@@ -57,6 +61,7 @@ internal sealed class Session : IDisposable
     public bool ArmPending { get { lock (_sync) return _arm; } }
     public bool Paused { get { lock (_sync) return _assistant.Paused; } }
     public bool Automatic { get { lock (_sync) return _assistant.Automatic || _arm; } }
+    public bool ActiveHints { get { lock (_sync) return _assistant.ActiveHints; } }
     public ScreenState? Latest => _latest;
     public volatile bool Preview = true;
     public int Speed { get => Volatile.Read(ref _speed); set => Volatile.Write(ref _speed, value); }
@@ -97,6 +102,25 @@ internal sealed class Session : IDisposable
             if (games > 0 && enabled) _assistant.StartSeries(games);
             else _assistant.SetAutomatic(enabled);
             if (_arm) _assistant.Pause(Tr("切回游戏后开始自动操作", "Return to the game to start auto play"));
+        }
+    }
+
+    // Manual hint mode that lists the best non-pass moves from the same Net model.
+    // Never clicks: it only changes what the hints show.
+    public void SetActiveHints(bool enabled)
+    {
+        Interlocked.Increment(ref _inputEpoch);
+        lock (_sync)
+        {
+            _mouse = null;
+            _resumeFocus = false;
+            if (enabled)
+            {
+                _arm = false;
+                if (_assistant.Automatic) _assistant.SetAutomatic(false);
+                _assistant.SetActiveHints(true);
+            }
+            else _assistant.SetActiveHints(false);
         }
     }
 
@@ -337,7 +361,8 @@ internal sealed class Session : IDisposable
             }
             bool seeking = next < goal;
             var config = _preferences;
-            var frame = _recognizer.Read(image, ++_sequence, reader.Time, config.Layout,
+            var layout = Recognizer.Fit(image, config.Layout);
+            var frame = _recognizer.Read(image, ++_sequence, reader.Time, layout,
                 config.Sound.ReadLabels && config.Sound.Replay);
             AssistantState state;
             lock (_sync)
@@ -351,7 +376,8 @@ internal sealed class Session : IDisposable
             next += interval;
             if (seeking && timer.Elapsed - lastPublished < TimeSpan.FromMilliseconds(160)) continue;
             _latest = new(state, Thumbnail(image), default, reader.Time, reader.Duration, Tr("录像回放", "Replay"),
-                seeking ? (English ? $"Rebuilding history  {reader.Time:mm\\:ss} / {goal:mm\\:ss}" : $"正在重建记录  {reader.Time:mm\\:ss} / {goal:mm\\:ss}") : null);
+                seeking ? (English ? $"Rebuilding history  {reader.Time:mm\\:ss} / {goal:mm\\:ss}" : $"正在重建记录  {reader.Time:mm\\:ss} / {goal:mm\\:ss}") : null,
+                Content: layout.Content, CaptureWidth: image.Width);
             lastPublished = timer.Elapsed;
             var remain = interval / Speed - (timer.Elapsed - begin);
             if (!seeking && remain > TimeSpan.Zero) await Task.Delay(remain, token);
@@ -394,7 +420,29 @@ internal sealed class Session : IDisposable
         if (state.Suggestion is { } s && _recommended != s.Version)
         {
             _recommended = s.Version;
-            Preferences.Log("decision", new { s.Version, cards = s.Move.Cards.ToString(), ms = s.Elapsed.TotalMilliseconds, delayMs = state.DelayMs, engine = s.Engine, detail = s.Detail });
+            Preferences.Log("decision", new { s.Version, cards = s.Move.Cards.ToString(), ms = s.Elapsed.TotalMilliseconds, delayMs = state.DelayMs, engine = s.Engine, detail = s.Detail,
+                active = s.ActiveHint, passPreferred = s.PassPreferred, passProb = Math.Round(s.PassProbability, 4), moveProb = Math.Round(s.MoveProbability, 4),
+                ranked = s.Ranked.Length == 0 ? null : s.Ranked.Select(x => new { cards = x.Move.Cards.ToString(), p = Math.Round(x.Probability, 4) }) });
+        }
+        if (!IsReplay && p != null && state.Watch is { Triggered: true } watch && (p.Version.Id != _watchDeal || !_watchLogged))
+        {
+            _watchDeal = p.Version.Id;
+            _watchLogged = true;
+            Preferences.Log("partnerWatch", new
+            {
+                deal = p.Version.Id, count = watch.Count, landlordCount = p.Counts.Get(p.Landlord), watch.Endgame,
+                turns = watch.Events.Select(e => e.TurnNumber)
+            });
+        }
+        var resync = _assistant.Resync;
+        if (resync != null && resync.Serial != _resyncSerial)
+        {
+            _resyncSerial = resync.Serial;
+            Preferences.Log("resync", new
+            {
+                resync.Serial, fromFull = resync.PreviousFull, turns = resync.PreviousTurns,
+                fromTotal = resync.PreviousTotal, toTotal = resync.NewTotal, target = resync.Target.ToString()
+            });
         }
         var f = state.Frame;
         bool changed = _wasPaused != state.Paused || _autoMode != state.Automatic || _lastRun != state.Series;
@@ -418,6 +466,7 @@ internal sealed class Session : IDisposable
             if (state.Alert != null) Preferences.Log(state.Paused ? "pause" : "observation", new
             {
                 replay = IsReplay, f.Frame, state.Alert, state.Status, f.Clock, f.Seconds, f.Counts, hand = f.Hand?.ToString(),
+                handIssue = f.HandIssue,
                 selected = f.Selected.ToString(), desk = f.Desks.Select(d=>d.ToString()),
                 candidateRows = f.Desks.Select(d=>d.CandidateRows), f.PlayVisible, f.PlayLit,
                 pass = f.Pass.ToString(), expected = p?.Counts, p?.Active, target = p?.ToBeat.ToString()

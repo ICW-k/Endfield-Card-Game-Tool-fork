@@ -37,6 +37,30 @@ public sealed class DecisionTrace
     public int[]? BpMove { get; set; }
     public double? BpTopP { get; set; }
     public string? Note { get; set; }
+    // Partner-aware rollout guard (PLAN_WEAK_PARTNER.md v2).
+    public bool? PaTriggered { get; set; }
+    public bool? PaApplied { get; set; }
+    public string? PaReason { get; set; }
+    public int? PaWorlds { get; set; }
+    public int? PaPassWins { get; set; }
+    public int? PaAltWins { get; set; }
+    public int? PaBudgetMs { get; set; }
+    public double? PaMs { get; set; }
+    public int[]? PaBaseMove { get; set; }
+    public int[]? PaAltMove { get; set; }
+    // Known partner hand experiments (PLAN_ASSIST_KNOWN_PHASE2.md §2.4).
+    public bool KnownMode { get; set; }
+    public bool KnownInput { get; set; }
+    public bool KnownUsed { get; set; }
+    public string? KnownSkip { get; set; }
+    public bool? SidecarKnownWorld { get; set; }
+    public bool? SidecarKnownWorldUsed { get; set; }
+    public string? SidecarKnownSkip { get; set; }
+    public int[]? PriorMove { get; set; }
+    public int? SearchWorlds { get; set; }
+    public int? SearchCandidates { get; set; }
+    public bool? SearchFallback { get; set; }
+    public bool? Overridden { get; set; }
 
     public DecisionTrace Clone() => (DecisionTrace)MemberwiseClone();
 }

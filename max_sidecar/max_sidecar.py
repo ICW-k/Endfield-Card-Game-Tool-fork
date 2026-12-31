@@ -17,11 +17,15 @@ Protocol (one JSON object per line, UTF-8):
   -> {"cmd": "ping"}
   <- {"ok": true}
   -> {"cmd": "decide", "first": [..17..], "second": [..17..], "third": [..17..],
-      "bottom": [..3..], "history": [[..], ..], "seat": 0, "hand": [..], "counts": [..], "legal": [[..], ..]}
+      "bottom": [..3..], "history": [[..], ..], "seat": 0, "hand": [..], "counts": [..], "legal": [[..], ..],
+      "known_world": false}
      first  = automatic landlord's 17 cards before the 3 bottom cards are added
      second = landlord's next seat (landlord_down), third = landlord's previous seat (landlord_up)
      card values use the AlphaDou encoding: 3..14 (3..A), 17 (2), 20 (small joker), 30 (big joker)
      history lists every played/turn action in order ([] = pass)
+     known_world (experiment, default false): when true the endgame solver uses the
+     exact real-world opponent hands from the replayed deal (repeated 32x) instead
+     of Yomi particles; trace reports known_world / known_world_used / known_skip.
   <- {"ok": true, "action": [..], "elapsed_ms": 123.4, "stats": {...}, "trace": {...}}
      stats holds integer counters only; trace is the structured per-decision record
      (source, bp_move, eg/dag tried+override flags, finish_python, legal counts...).
@@ -89,11 +93,14 @@ def load_player(model_dir: Path, args: argparse.Namespace):
     return player
 
 
-def decide(player, first, second, third, bottom, history, hero_seat=None, legal=None, hand=None, counts=None):
+def decide(player, first, second, third, bottom, history, hero_seat=None, legal=None, hand=None, counts=None,
+           known_world=False):
     t0 = time.perf_counter()
     before = dict(player.stats)
     adapter = player.adapter
     adapter.legal_override = None
+    if known_world and not hasattr(adapter, "known_world"):
+        raise RuntimeError("known_world requested but adapter has no known_world switch")
     player.reset(list(first), list(second), list(third), list(bottom), mode="pure")
     # Replay from turn 0, restoring the hero's own temporal KV cache on its
     # turns (sync_move only marks empty slots for everyone, which dropped the
@@ -124,7 +131,13 @@ def decide(player, first, second, third, bottom, history, hero_seat=None, legal=
         adapter.legal_override = allowed
     if player.env.done:
         raise RuntimeError("position is already finished after replaying history")
-    action = player.act()
+    if hasattr(adapter, "known_world"):
+        adapter.known_world = bool(known_world)
+    try:
+        action = player.act()
+    finally:
+        if hasattr(adapter, "known_world"):
+            adapter.known_world = False
     elapsed = (time.perf_counter() - t0) * 1000.0
     delta = {k: int(player.stats[k] - before.get(k, 0)) for k in player.stats if player.stats[k] != before.get(k, 0)}
     if skipped:
@@ -132,6 +145,7 @@ def decide(player, first, second, third, bottom, history, hero_seat=None, legal=
     if hero != len(history) % 3:
         raise RuntimeError("hero seat mismatch")
     trace = dict(getattr(adapter, "last_trace", {}) or {})
+    trace["known_world_requested"] = bool(known_world)
     return [int(c) for c in action], elapsed, delta, trace
 
 
@@ -226,6 +240,7 @@ def main() -> int:
             action, elapsed, delta, trace = decide(
                 player, req["first"], req["second"], req["third"], req["bottom"], req.get("history", []),
                 req.get("seat"), req.get("legal"), req.get("hand"), req.get("counts"),
+                known_world=bool(req.get("known_world", False)),
             )
             send({"ok": True, "action": action, "elapsed_ms": round(elapsed, 1), "stats": delta, "trace": trace})
         except Exception as ex:  # noqa: BLE001

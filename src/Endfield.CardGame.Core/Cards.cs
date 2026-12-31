@@ -56,6 +56,18 @@ public readonly record struct Cards
     private const ulong Guards = 0x888888888888888UL;
     public bool Contains(Cards other) => (((_data | Guards) - other._data) & Guards) == Guards;
     public bool CanAdd(Cards other) => new Cards(Deck._data - _data).Contains(other);
+    // Per-rank sum capped at one deck: carried statistics salvaged from an old
+    // deal's (possibly misread) record must never overflow a rank count.
+    public static Cards AddClamped(Cards lhs, Cards rhs)
+    {
+        Cards result = default;
+        for (int r = 0; r < 15; r++)
+        {
+            int n = Math.Min(Deck[r], lhs[r] + rhs[r]);
+            if (n > 0) result += Of(r, n);
+        }
+        return result;
+    }
     public static Cards operator +(Cards lhs, Cards rhs) => lhs.CanAdd(rhs)
         ? new(lhs._data + rhs._data) : throw new ArgumentException(Tr("相同点数超过一副牌的数量。", "Too many cards of the same rank."));
     public static Cards operator -(Cards lhs, Cards rhs) => lhs.Contains(rhs)

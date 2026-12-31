@@ -154,13 +154,57 @@ public static class SimTableExtensions
     public static Position ToPositionForRollout(this SimTable table, Seat active) => table.View(active);
 }
 
+// Known-partner world construction (PLAN_ASSIST_KNOWN_PHASE2.md §2.1).
+// Given the protagonist's complete history and the partner's exact remaining
+// hand (farmer view only), the whole world is determined: the landlord holds
+// the rest of the unseen cards. No shuffle and no opponent weighting.
+public static class KnownHands
+{
+    public static Seat PartnerSeat(Seat landlord) => landlord == Seat.Left ? Seat.Right : Seat.Left;
+
+    public static bool TryBuild(Position p, Cards knownPartner, out Cards[] hands, out string error)
+    {
+        hands = [];
+        error = "";
+        if (p.Landlord == Seat.Self) { error = "not-farmer"; return false; }
+        if (!p.Full || p.Outside is not { } outside) { error = "partial-history"; return false; }
+        var partnerSeat = PartnerSeat(p.Landlord);
+        if (knownPartner.Count != p.Counts.Get(partnerSeat)) { error = "count-mismatch"; return false; }
+        if (!outside.Contains(knownPartner)) { error = "outside-conflict"; return false; }
+        var lordPlayed = default(Cards);
+        foreach (var t in p.History) if (t.Seat == p.Landlord) lordPlayed += t.Cards;
+        // Bonus cards the landlord has not played yet are guaranteed to sit in the
+        // landlord's hand (rank-wise). The partner may hold other copies of the same
+        // rank, so the invariant is that the reconstructed landlord hand still
+        // contains every forced bonus copy.
+        var forced = default(Cards);
+        for (int r = 0; r < 15; r++)
+            forced += Cards.Of(r, Math.Max(0, p.Start.Bottom[r] - lordPlayed[r]));
+        var landlordHand = outside - knownPartner;
+        if (!outside.Contains(forced) || !landlordHand.Contains(forced)) { error = "bottom-conflict"; return false; }
+        if (landlordHand.Count != p.Counts.Get(p.Landlord)) { error = "count-mismatch"; return false; }
+        var result = new Cards[3];
+        result[(int)Seat.Self] = p.Hand;
+        result[(int)partnerSeat] = knownPartner;
+        result[(int)p.Landlord] = landlordHand;
+        hands = result;
+        return true;
+    }
+}
+
 // Samples the opponents' hidden cards from the unseen pool, respecting the
 // public bonus cards and each seat's remaining count. An optional soft opponent
 // model tilts the sample toward hands that explain observed passes.
 public static class Determinizer
 {
-    public static Cards[] Sample(Position p, Random rng, OpponentModel? model = null, int attempts = 1)
+    public static Cards[] Sample(Position p, Random rng, OpponentModel? model = null, int attempts = 1, Cards? knownPartner = null)
     {
+        if (knownPartner is { } kp)
+        {
+            if (!KnownHands.TryBuild(p, kp, out var known, out var error))
+                throw new InvalidOperationException("known partner hand invalid: " + error);
+            return known;
+        }
         if (!p.Full) throw new InvalidOperationException(Tr("需要完整牌局历史。", "Full history required."));
         var unseen = p.Outside ?? throw new InvalidOperationException("Missing unseen cards");
         var pool = new List<int>(unseen.Count);
@@ -254,7 +298,12 @@ public sealed class OpponentModel
             if (leaderIsPartner) continue; // passing to partner is usually cooperative
             var patterns = Rules.Parse(target.Cards);
             if (patterns.Length == 0) continue;
-            int beating = Rules.Legal(hands[(int)turn.Seat], patterns).Count(m => !m.Cards.Empty);
+            // Judge the pass against the hand this seat held at that moment:
+            // the current remaining hand plus every card it played afterwards.
+            var hand = hands[(int)turn.Seat];
+            for (int k = i + 1; k < p.History.Length; k++)
+                if (p.History[k].Seat == turn.Seat) hand += p.History[k].Cards;
+            int beating = Rules.Legal(hand, patterns).Count(m => !m.Cards.Empty);
             if (beating > 0) log -= PassPenalty * Math.Log(1 + beating);
         }
         return log;

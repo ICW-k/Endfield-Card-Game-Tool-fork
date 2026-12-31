@@ -57,6 +57,8 @@ public sealed record Observation(long Frame, TimeSpan Time, Stage Stage)
     public bool NoMoveBanner { get; init; }
     public double Confidence { get; init; }
     public string? Warning { get; init; }
+    // Lower-case diagnostic text when the own-hand row cannot be read (logged, never shown).
+    public string? HandIssue { get; init; }
     public bool Complete => Stage == Stage.Playing && Landlord != null && Hand != null && Bottom != null &&
                             Counts.Self == Hand.Value.Count && Counts.Left >= 0 && Counts.Right >= 0;
 }

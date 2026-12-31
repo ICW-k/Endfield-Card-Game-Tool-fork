@@ -68,6 +68,7 @@ public sealed class MaxPolicy : ILocalPolicy, ITraceablePolicy, IVerifiedPolicy
     private readonly string _objective;
     private readonly string[] _extraArgs;
     private readonly int _budgetMs;
+    private readonly bool _knownPartnerMode;
     private readonly HyperDouPolicy _net;
     private readonly object _sync = new();   // serializes Choose / Dispose
     private readonly object _life = new();   // guards sidecar lifecycle fields only
@@ -85,6 +86,11 @@ public sealed class MaxPolicy : ILocalPolicy, ITraceablePolicy, IVerifiedPolicy
     public DecisionTrace? LastTrace { get { lock (_sync) return _lastTrace?.Clone(); } }
     public string? ReadyInfoJson { get { lock (_life) return _readyInfo; } }
     public string Identity { get; }
+    // Experiment hook (PLAN_ASSIST_KNOWN_PHASE2.md §2.2): when known mode is on,
+    // the runner sets the partner's exact remaining hand before each Choose and
+    // clears it afterwards. Plain mode never reads this property.
+    public Cards? KnownPartnerHand { get; set; }
+    public bool KnownPartnerMode => _knownPartnerMode;
     public string? LastNote { get { lock (_sync) return _lastNote; } }
     public int Calls { get { lock (_sync) return _calls; } }
     public int Unique { get { lock (_sync) return _unique; } }
@@ -100,11 +106,12 @@ public sealed class MaxPolicy : ILocalPolicy, ITraceablePolicy, IVerifiedPolicy
     public int Overrides { get { lock (_sync) return _overrides; } }
     public double LastElapsedMs { get { lock (_sync) return _lastElapsedMs; } }
 
-    public MaxPolicy(string folder, bool adp, string? extraArgs = null)
+    public MaxPolicy(string folder, bool adp, string? extraArgs = null, bool knownPartnerMode = false)
     {
         _folder = Path.GetFullPath(folder);
         _maxDir = Path.Combine(_folder, "max");
         _objective = adp ? "adp" : "wp";
+        _knownPartnerMode = knownPartnerMode;
         _extraArgs = string.IsNullOrWhiteSpace(extraArgs) ? [] : extraArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         // Experiment knob: HYPERDOU_MAX_BUDGET_MS raises the per-move timeout (default 4 s).
         _budgetMs = int.TryParse(Environment.GetEnvironmentVariable("HYPERDOU_MAX_BUDGET_MS"), out var ms) && ms >= 300
@@ -112,7 +119,8 @@ public sealed class MaxPolicy : ILocalPolicy, ITraceablePolicy, IVerifiedPolicy
         Name = (adp ? "HyperDou-Max (ADP)" : "HyperDou-Max (WP)") + (extraArgs is { Length: > 0 } ? " [" + extraArgs.Trim() + "]" : "");
         Identity = $"HyperDou-Max|objective={_objective}|bp={(HasFlag("--blueprint-only") ? 1 : 0)}|force={(HasFlag("--force-search") ? 1 : 0)}" +
                    $"|farmer={Option("--farmer-mode", "strict_eg16")}|dag={(HasFlag("--midgame-dag") ? 1 : 0)}" +
-                   $"|eg={Option("--endgame-cards", "24")}|conf={Option("--conf-landlord", "0.80")}/{Option("--conf-farmer", "0.68")}|nodes=30000";
+                   $"|eg={Option("--endgame-cards", "24")}|conf={Option("--conf-landlord", "0.80")}/{Option("--conf-farmer", "0.68")}|nodes=30000" +
+                   (knownPartnerMode ? "|known=partner" : "");
         var hyper = Path.Combine(_folder, "hyperdou.onnx");
         if (!File.Exists(hyper)) throw new FileNotFoundException(Tr("未找到本地模型 hyperdou.onnx。", "Local model hyperdou.onnx missing."), hyper);
         if (!Available(_folder, out var reason)) throw new FileNotFoundException(reason!);
@@ -214,12 +222,12 @@ public sealed class MaxPolicy : ILocalPolicy, ITraceablePolicy, IVerifiedPolicy
     // Environment seat of the protagonist (Self) given the landlord's seat.
     public static int HeroSeat(Position p) => ((int)Seat.Self - (int)p.Landlord + 3) % 3;
 
-    public static Payload Build(Position p)
+    public static Payload Build(Position p, Cards? knownPartner = null)
     {
         if (!p.Full) throw new InvalidDataException("Full deal history required");
         if (p.History.Length == 0 && p.Landlord != Seat.Self) throw new InvalidDataException("Empty history without landlord lead");
         var rng = new Random(Seed(p));
-        var hands = Determinizer.Sample(p, rng, null, 1);
+        var hands = Determinizer.Sample(p, rng, null, 1, knownPartner);
         if (hands[(int)Seat.Self] != p.Hand) throw new InvalidDataException("Sampled protagonist hand mismatch");
         var played = new Cards[3];
         foreach (var t in p.History) played[(int)t.Seat] += t.Cards;
@@ -265,6 +273,11 @@ public sealed class MaxPolicy : ILocalPolicy, ITraceablePolicy, IVerifiedPolicy
         trace.FallbackReason = reason;
         trace.Note = note;
         if (string.IsNullOrEmpty(trace.Source)) trace.Source = "net_fallback";
+        if (_knownPartnerMode)
+        {
+            trace.KnownSkip ??= "fallback";
+        }
+        trace.SearchFallback = true;
         _lastTrace = trace;
         if (Environment.GetEnvironmentVariable("MAX_DEBUG") == "1")
             Console.Error.WriteLine($"[max] fallback: {reason}");
@@ -289,12 +302,18 @@ public sealed class MaxPolicy : ILocalPolicy, ITraceablePolicy, IVerifiedPolicy
                 RequestedPolicy = "max",
                 ProcessGeneration = Volatile.Read(ref _generation),
             };
+            if (_knownPartnerMode)
+            {
+                trace.KnownMode = true;
+                trace.KnownInput = KnownPartnerHand is not null;
+            }
             if (moves.Length == 1)
             {
                 _unique++;
                 trace.ActualPolicy = "shortcut";
                 trace.Source = "unique_effective";
                 trace.Note = "unique";
+                if (_knownPartnerMode) trace.KnownSkip = "unique";
                 _lastTrace = trace;
                 return moves[0];
             }
@@ -311,6 +330,7 @@ public sealed class MaxPolicy : ILocalPolicy, ITraceablePolicy, IVerifiedPolicy
                         trace.ActualPolicy = "shortcut";
                         trace.Source = "finish_host";
                         trace.Note = "finish-host";
+                        if (_knownPartnerMode) trace.KnownSkip = "finish";
                         _lastTrace = trace;
                         return m;
                     }
@@ -351,14 +371,23 @@ public sealed class MaxPolicy : ILocalPolicy, ITraceablePolicy, IVerifiedPolicy
             _requests++;
             try
             {
-                var payload = Build(p);
-                var json = JsonSerializer.Serialize(new
-                {
-                    cmd = "decide", first = payload.First, second = payload.Second, third = payload.Third,
-                    bottom = payload.Bottom, history = payload.History, seat = payload.Seat,
-                    hand = payload.Hand, counts = payload.Counts,
-                    legal = moves.Select(m => Encode(m.Cards)).ToArray()
-                });
+                var payload = BuildPayload(p);
+                object request = _knownPartnerMode
+                    ? new
+                    {
+                        cmd = "decide", first = payload.First, second = payload.Second, third = payload.Third,
+                        bottom = payload.Bottom, history = payload.History, seat = payload.Seat,
+                        hand = payload.Hand, counts = payload.Counts,
+                        legal = moves.Select(m => Encode(m.Cards)).ToArray(), known_world = true
+                    }
+                    : new
+                    {
+                        cmd = "decide", first = payload.First, second = payload.Second, third = payload.Third,
+                        bottom = payload.Bottom, history = payload.History, seat = payload.Seat,
+                        hand = payload.Hand, counts = payload.Counts,
+                        legal = moves.Select(m => Encode(m.Cards)).ToArray()
+                    };
+                var json = JsonSerializer.Serialize(request);
                 if (RemainingMs(deadline) <= 0) throw new TimeoutException("Max decision timed out before write");
                 var write = Task.Run(() =>
                 {
@@ -414,6 +443,14 @@ public sealed class MaxPolicy : ILocalPolicy, ITraceablePolicy, IVerifiedPolicy
                         _lastNote = "max";
                         trace.Note = "max";
                     }
+                    trace.PriorMove = trace.BpMove;
+                    trace.SearchFallback = false;
+                    trace.Overridden = trace.EgOverride || trace.DagOverride;
+                    if (_knownPartnerMode)
+                    {
+                        trace.KnownUsed = trace.SidecarKnownWorldUsed == true;
+                        trace.KnownSkip = trace.KnownUsed ? null : (trace.SidecarKnownSkip ?? "prior-only");
+                    }
                     _lastTrace = trace;
                     if (Environment.GetEnvironmentVariable("MAX_DEBUG") == "1")
                         Console.Error.WriteLine($"[max] cards={cards} ms={_lastElapsedMs:F0} note={_lastNote}");
@@ -437,9 +474,26 @@ public sealed class MaxPolicy : ILocalPolicy, ITraceablePolicy, IVerifiedPolicy
                 _failures++;
                 Detach(side);
                 BackgroundRestart();
+                if (_knownPartnerMode && trace.KnownSkip == null)
+                    trace.KnownSkip = ex is InvalidOperationException && ex.Message.Contains("known partner hand", StringComparison.Ordinal)
+                        ? "invalid-known" : "fallback";
                 return Fallback(p, moves, cancel, "max-fallback", $"{ex.GetType().Name}: {ex.Message}", trace);
             }
         }
+    }
+
+    // Known mode requires an exact, internally consistent partner hand; rejection
+    // is surfaced as InvalidOperationException and tagged invalid-known instead of
+    // silently sampling an ordinary world.
+    private Payload BuildPayload(Position p)
+    {
+        if (!_knownPartnerMode) return Build(p);
+        if (KnownPartnerHand is not { } kp) throw new InvalidOperationException("known partner hand missing");
+        if (!KnownHands.TryBuild(p, kp, out _, out var error))
+        {
+            throw new InvalidOperationException("known partner hand invalid: " + error);
+        }
+        return Build(p, kp);
     }
 
     private static void ApplySidecarTrace(JsonElement tr, DecisionTrace trace)
@@ -462,6 +516,9 @@ public sealed class MaxPolicy : ILocalPolicy, ITraceablePolicy, IVerifiedPolicy
         trace.DagOverride = BoolOrFalse(tr, "dag_override");
         trace.FinishPython = BoolOrNull(tr, "finish_python");
         trace.EgUnknown = BoolOrNull(tr, "eg_unknown");
+        trace.SidecarKnownWorld = BoolOrNull(tr, "known_world");
+        trace.SidecarKnownWorldUsed = BoolOrNull(tr, "known_world_used");
+        trace.SidecarKnownSkip = StrOrNull(tr, "known_skip");
     }
 
     private static string? StrOrNull(JsonElement obj, string name) =>

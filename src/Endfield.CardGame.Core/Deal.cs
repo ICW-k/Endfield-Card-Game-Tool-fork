@@ -5,13 +5,35 @@ using static Endfield.CardGame.UiText;
 namespace Endfield.CardGame.Core;
 
 public sealed record DealStart(Seat Landlord, Cards Hand, Cards Bottom, CardCounts Counts, Seat First,
-    Play? Target = null, bool Full = true, int Passes = 0)
+    Play? Target = null, bool Full = true, int Passes = 0, CarriedStats? Carried = null)
 {
     public static DealStart New(Seat landlord, Cards hand, Cards bottom) =>
         new(landlord, hand, bottom, InitialCounts(landlord), landlord);
 
     public static CardCounts InitialCounts(Seat lord) => new(lord == Seat.Self ? 20 : 17,
         lord == Seat.Left ? 20 : 17, lord == Seat.Right ? 20 : 17);
+}
+
+// PLAN_PARTIAL_CARRY.md: cumulative statistics salvaged from the old deal when
+// the tracker re-anchors a full record onto a partial one, so the pure-play
+// encoder keeps the real aggregate inputs (cards played by each seat, bombs,
+// completed turns) instead of restarting from the cut.
+public sealed record CarriedStats(Cards Self, Cards Left, Cards Right,
+    int BombsSelf = 0, int BombsLeft = 0, int BombsRight = 0, int Turns = 0)
+{
+    public static readonly CarriedStats None = new(default, default, default);
+
+    public Cards Played(Seat seat) => seat switch
+    {
+        Seat.Self => Self, Seat.Left => Left, Seat.Right => Right,
+        _ => throw new ArgumentOutOfRangeException(nameof(seat))
+    };
+
+    public int Bombs(Seat seat) => seat switch
+    {
+        Seat.Self => BombsSelf, Seat.Left => BombsLeft, Seat.Right => BombsRight,
+        _ => throw new ArgumentOutOfRangeException(nameof(seat))
+    };
 }
 
 public enum Evidence { Vision, Rotation, Manual, Simulation, HandDelta }

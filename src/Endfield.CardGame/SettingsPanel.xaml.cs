@@ -51,6 +51,8 @@ public partial class SettingsPanel : UserControl
         Screen.IsChecked = p.UseScreen;
         RecordOverlay.IsChecked = p.RecordOverlay;
         Logs.IsChecked = p.LogEnabled;
+        PartnerWatch.IsChecked = p.PartnerWatch;
+        PartnerMemo.IsChecked = p.PartnerMemo;
         RegionMode.SelectedIndex = _layout.Overrides.TryGetValue(Area.Frame, out var frame) && frame.Valid ? 1 : 0;
         _resetBar = false;
         _loading = false;
@@ -186,9 +188,11 @@ public partial class SettingsPanel : UserControl
                 Topmost = Top.IsChecked == true, Compact = Compact.IsChecked == true, Motion = Motion.IsChecked == true,
                 ShowUnplayed = Unplayed.IsChecked == true, UseScreen = Screen.IsChecked == true, LogEnabled = Logs.IsChecked == true,
                 RecordOverlay = RecordOverlay.IsChecked == true,
+                PartnerWatch = PartnerWatch.IsChecked == true, PartnerMemo = PartnerMemo.IsChecked == true,
                 Emotes = new(Greet.IsChecked == true, Urge.IsChecked == true, React.IsChecked == true,
                     (int)WaitTime.Value, (int)ReactionRate.Value, (int)Interval.Value),
-                BarX = _resetBar ? .5 : p.BarX, BarY = _resetBar ? .913 : p.BarY
+                BarX = _resetBar ? .5 : p.BarX, BarY = _resetBar ? .913 : p.BarY,
+                BarNormalized = _resetBar ? true : p.BarNormalized
             };
             Feedback.Text = Host.Apply(next, keyChanged);
             _resetBar = false;

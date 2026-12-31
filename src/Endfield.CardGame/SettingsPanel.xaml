@@ -129,6 +129,14 @@
             </Border>
             <Border BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="0,9,0,0" Margin="0,9,0,0">
               <StackPanel>
+                <TextBlock Style="{StaticResource Heading}" Text="{DynamicResource Ui.PartnerSection}"/>
+                <CheckBox Content="{DynamicResource Ui.PartnerWatch}" x:Name="PartnerWatch" Margin="0,6,0,0"/>
+                <CheckBox Content="{DynamicResource Ui.PartnerMemo}" x:Name="PartnerMemo"/>
+                <TextBlock Style="{StaticResource Note}" LineHeight="19" Margin="0,3,0,0" TextWrapping="Wrap" Text="{DynamicResource Ui.PartnerHint}"/>
+              </StackPanel>
+            </Border>
+            <Border BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="0,9,0,0" Margin="0,9,0,0">
+              <StackPanel>
                 <TextBlock Style="{StaticResource Heading}" Text="{DynamicResource Ui.Region}"/>
                 <TextBlock Style="{StaticResource Note}" LineHeight="19" Margin="0,4,0,6" TextWrapping="Wrap" Text="{DynamicResource Ui.RegionAutoHint}"/>
                 <ComboBox x:Name="RegionMode" SelectionChanged="RegionModeChanged">

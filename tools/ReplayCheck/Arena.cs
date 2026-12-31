@@ -266,7 +266,7 @@ public static class Arena
 
     private static string HybridId(string inner) => $"Hybrid-Max|inner={inner}|maxCards=24|minBudgetMs=700";
 
-    private static string ExpectedIdentity(string spec)
+    public static string ExpectedIdentity(string spec)
     {
         string wp = MaxId("wp", 0, 0, "strict_eg16", 0), wpBp = MaxId("wp", 1, 0, "strict_eg16", 0);
         string wpFull = MaxId("wp", 0, 0, "full", 0);
@@ -276,13 +276,17 @@ public static class Arena
         {
             "hyper" => "HyperDou-Net",
             "hyper_joint" => "HyperDou-Net|decode=joint",
+            "hyper_pa" => PartnerAwareHyperPolicy.ExpectedIdentityFromEnv(),
             "heuristic" => "Heuristic",
+            "proxy_naive" => "Proxy-Naive",
             "douzero_wp" => "DouZero-WP",
             "douzero_adp" => "DouZero-ADP",
             "tianyi1" => "Tianyi-Balanced",
+            "tianyi1_known" => "Tianyi-Balanced|known=partner",
             "tianyi2" => "Tianyi-Strong",
             "tianyi3" => "Tianyi-Score",
             "max_wp" => wp,
+            "max_wp_known" => wp + "|known=partner",
             "max_wp_full" => wpFull,
             "max_wp_force" => MaxId("wp", 0, 1, "full", 0),
             "max_wp_dag" => MaxId("wp", 0, 1, "full", 1),
@@ -311,13 +315,17 @@ public static class Arena
     {
         "hyper" => new HyperDouPolicy(Path.Combine(folder, "hyperdou.onnx")),
         "hyper_joint" => new HyperDouPolicy(Path.Combine(folder, "hyperdou.onnx"), jointDecode: true),
+        "hyper_pa" => new PartnerAwareHyperPolicy(new HyperDouPolicy(Path.Combine(folder, "hyperdou.onnx"))),
         "heuristic" => new HeuristicPolicy(),
+        "proxy_naive" => new ProxyNaivePolicy(),
         "douzero_wp" => new DouZeroPolicy(folder, "douzero_WP"),
         "douzero_adp" => new DouZeroPolicy(folder, "douzero_ADP"),
         "tianyi1" => new TianyiPolicy(folder, TianyiMode.Balanced),
+        "tianyi1_known" => new TianyiPolicy(folder, TianyiMode.Balanced, knownPartnerMode: true),
         "tianyi2" => new TianyiPolicy(folder, TianyiMode.Strong),
         "tianyi3" => new TianyiPolicy(folder, TianyiMode.Score),
         "max_wp" => new MaxPolicy(folder, adp: false),
+        "max_wp_known" => new MaxPolicy(folder, adp: false, knownPartnerMode: true),
         "max_adp" => new MaxPolicy(folder, adp: true),
         // Experiment variants: farmers also search (official "full" mode), and optionally every
         // decision is searched instead of short-circuiting on blueprint confidence.

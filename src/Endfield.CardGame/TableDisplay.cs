@@ -11,7 +11,11 @@ internal sealed record TableDisplay(AssistantState? State, Preferences Options)
     public Position? Position => State?.Position;
     public Position? Playing => State?.Outside == false || Position?.Finished == true && Frame?.Stage == Stage.Result ? Position : null;
     public Selection? Pick => State?.Suggestion;
-    public string Mode => State?.Automatic is true ? State.Series?.Label ?? Tr("本局自动", "Auto") : Tr("仅提示", "Hints");
+    public bool ActiveHints => State is { Automatic: false, ActiveHints: true };
+    public bool ActiveOverride => ActiveHints && Pick is { ActiveHint: true, PassPreferred: true };
+    public PartnerWatchResult? Watch => State?.Watch;
+    public string Mode => State?.Automatic is true ? State.Series?.Label ?? Tr("本局自动", "Auto") : ActiveHints ? Tr("主动出牌", "Active play") : Tr("仅提示", "Hints");
+    public string ActiveReason => Pick == null ? "" : (English ? "Play " : "先压") + HintLabels.Short(Pick.Move) + (English ? " first" : "");
     public string Engine => Options.AI.Cloud ? Tr("云端", "Cloud") : Tr("本地 · CPU", "Local · CPU");
     public string Timer => Frame?.Seconds is { } seconds ? $"{seconds:00} s" : "";
     public string Title => State?.Paused == true ? Tr("已暂停", "Paused") : State?.Status ?? Tr("等待读取", "Waiting");

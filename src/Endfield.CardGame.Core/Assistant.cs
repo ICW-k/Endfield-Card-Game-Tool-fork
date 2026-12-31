@@ -5,7 +5,8 @@ using static Endfield.CardGame.UiText;
 namespace Endfield.CardGame.Core;
 
 public sealed record AssistantState(Position? Position, Observation Frame, bool Ready, bool Paused, bool Automatic,
-    bool Busy, Selection? Suggestion, string Status, string? Alert, bool Outside, SeriesProgress? Series = null, int DelayMs = 0, BidDecision? BidDecision = null);
+    bool Busy, Selection? Suggestion, string Status, string? Alert, bool Outside, SeriesProgress? Series = null, int DelayMs = 0, BidDecision? BidDecision = null,
+    bool ActiveHints = false, PartnerWatchResult? Watch = null);
 
 // Called serially from the session loop. The owner cancels the loop's authorization
 // immediately on focus loss/stop and validates it again at the physical input boundary.
@@ -33,6 +34,8 @@ public sealed class Assistant(Decisions engine, bool replay) : IDisposable
     private TimeSpan _bidSeen, _bidSince, _delayStart;
     private int _delayMs;
     private bool _delaying;
+    private volatile bool _activeHints;
+    public bool ActiveHints => _activeHints;
     public bool TrackingPointer => !_paused && (HasTransaction || _emotes.Pending || _run?.WaitingForChoice == true ||
         _bidSent != null && _auction == _bidSent.Bid);
     public SeriesProgress? Series => _run?.Progress;
@@ -52,6 +55,7 @@ public sealed class Assistant(Decisions engine, bool replay) : IDisposable
     // session resume by itself once the player returns to the game.
     public bool FocusPaused { get; private set; }
     public Position? Position => _tracker.Current;
+    public TrackerResync? Resync => _tracker.Resync;
     public bool HasTransaction => _transaction != null;
     public IReadOnlyList<Position> Corrections => _tracker.Game?.Revisions ?? [];
 
@@ -81,8 +85,19 @@ public sealed class Assistant(Decisions engine, bool replay) : IDisposable
         _run = null;
         _bidSent = null;
         _auto = automatic && !replay;
+        _activeHints = false;
         _sawPlay = !_tracker.Outside && Position is { Finished: false };
         Resume();
+    }
+
+    // "Active play" is still a manual hint mode (never clicks): when the model
+    // prefers passing, the hint lists the best non-pass moves from the same model.
+    public void SetActiveHints(bool enabled)
+    {
+        enabled = enabled && !_auto && !replay;
+        if (_activeHints == enabled) return;
+        _activeHints = enabled;
+        CancelPending();
     }
 
     public void Reset()
@@ -275,7 +290,8 @@ public sealed class Assistant(Decisions engine, bool replay) : IDisposable
                 _request = stop;
                 var token = stop.Token;
                 var remaining = !replay && o.Seconds is { } seconds ? TimeSpan.FromSeconds(seconds) : (TimeSpan?)null;
-                _pending = Task.Run(() => engine.PickAsync(p, options, remaining, token), token);
+                var hint = replay ? PickHint.None : _auto ? PickHint.None : _activeHints ? PickHint.Active : PickHint.Basic;
+                _pending = Task.Run(() => engine.PickAsync(p, options, remaining, token, hint), token);
             }
             if (_pending is { IsCompleted: true } reply)
             {
@@ -381,8 +397,10 @@ public sealed class Assistant(Decisions engine, bool replay) : IDisposable
             var stage = _auction?.Rebid == true ? Tr("再次争夺", "Rebid") : Tr("首次叫抢", "Bid");
             text = _bidSent is { } sentBid ? $"{stage} · {(sentBid.Take ? Tr("夺权", "Coup") : Tr("放弃", "Forfeit"))}" : (English ? $"{stage} pending" : $"{stage}决策中");
         }
+        var watch = p != null && o.Stage == Stage.Playing ? PartnerWatch.Evaluate(p) : null;
         return new(p, o, _tracker.Ready, _paused, _auto, _pending != null || _bidRequest != null,
-            _tracker.Ready && !_paused && !_tracker.Outside ? _selection : null, text, alert, _tracker.Outside, Series, _delayMs, _newBid);
+            _tracker.Ready && !_paused && !_tracker.Outside ? _selection : null, text, alert, _tracker.Outside, Series, _delayMs, _newBid,
+            _activeHints, watch);
     }
 
     public void Dispose() => CancelPending();

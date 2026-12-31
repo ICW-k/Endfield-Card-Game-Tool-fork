@@ -121,6 +121,7 @@ public sealed class HyperDouPolicy : ILocalPolicy
         private readonly Cards[] _played = new Cards[3];
         private readonly int[] _bombs = new int[3];
         private readonly int _role;
+        private Cards _ownPlayed;
         private int _turn, _time, _passes = 2;
         private CardCounts _counts;
         private Move _rival;
@@ -130,15 +131,27 @@ public sealed class HyperDouPolicy : ILocalPolicy
             _start = start;
             _role = (3 - (int)start.Landlord) % 3;
             _counts = start.Counts;
+            // PLAN_PARTIAL_CARRY.md: a re-anchored partial deal resumes from the
+            // old deal's cumulative statistics instead of zero.
+            if (!start.Full && start.Carried is { } carried)
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    _played[i] = carried.Played((Seat)i);
+                    _bombs[i] = carried.Bombs((Seat)i);
+                }
+                _turn = carried.Turns;
+            }
         }
 
         public void RestoreTarget()
         {
             if (_start.Target == null) return;
-            var cards = Cards.Parse(string.Join(" ",_start.Target.Cards));
+            var cards = Cards.Parse(string.Join(" ", _start.Target.Cards));
             _rival = Rules.Parse(cards)[0];
             _passes = _start.Passes;
-            if (_start.Target.Seat != Seat.Self) _played[(int)_start.Target.Seat] = cards;
+            if (_start.Target.Seat != Seat.Self)
+                _played[(int)_start.Target.Seat] = Cards.AddClamped(_played[(int)_start.Target.Seat], cards);
         }
 
         private Trace(Trace other)
@@ -150,6 +163,7 @@ public sealed class HyperDouPolicy : ILocalPolicy
             _played = (Cards[])other._played.Clone();
             _bombs = (int[])other._bombs.Clone();
             _role = other._role;
+            _ownPlayed = other._ownPlayed;
             _turn = other._turn;
             _time = other._time;
             _passes = other._passes;
@@ -162,12 +176,15 @@ public sealed class HyperDouPolicy : ILocalPolicy
         public void Observe(Prefix prefix)
         {
             _positions.Add(_time++);
-            Cards hand = _start.Hand - _played[0];
+            // Hand is always the start hand minus the cards played inside this
+            // record; the carried part of _played[0] was played before the cut.
+            Cards hand = _start.Hand - _ownPlayed;
             for (int r = 0; r < 15; ++r)
             {
                 int hs = hand[r], me = _played[0][r], down = _played[1][r], up = _played[2][r];
                 _ranks.AddRange([(byte)hs, (byte)me, (byte)down, (byte)up, (byte)_start.Bottom[r],
-                    (byte)prefix.Picked[r], (byte)_rival.Cards[r], (byte)(Cards.Deck[r] - hs - me - down - up)]);
+                    (byte)prefix.Picked[r], (byte)_rival.Cards[r],
+                    (byte)Math.Max(0, Cards.Deck[r] - hs - me - down - up)]);
             }
             int bombs = _bombs.Sum();
             int low = _rival.Kind == Kind.Rocket ? Cards.Small :
@@ -198,7 +215,8 @@ public sealed class HyperDouPolicy : ILocalPolicy
             }
             else _time += sequence.Length;
             if (move.Kind is Kind.Bomb or Kind.Rocket) _bombs[(int)turn.Seat]++;
-            _played[(int)turn.Seat] += turn.Cards;
+            _played[(int)turn.Seat] = Cards.AddClamped(_played[(int)turn.Seat], turn.Cards);
+            if (turn.Seat == Seat.Self) _ownPlayed = Cards.AddClamped(_ownPlayed, turn.Cards);
             _counts = _counts.Set(turn.Seat, turn.Remaining);
             _turn++;
             if (turn.Cards.Empty)
@@ -212,6 +230,9 @@ public sealed class HyperDouPolicy : ILocalPolicy
             Inference.Tensor("ranks", _ranks.ToArray(), _positions.Count, 15, 8),
             Inference.Tensor("state", _state.ToArray(), _positions.Count, 30),
             Inference.Tensor("positions", _positions.ToArray(), _positions.Count));
+
+        public byte[] Ranks() => _ranks.ToArray();
+        public byte[] State() => _state.ToArray();
     }
 
     public Move Choose(Position p, Move[] moves, CancellationToken cancel, TimeSpan? budget = null)
@@ -240,6 +261,134 @@ public sealed class HyperDouPolicy : ILocalPolicy
         }
         cancel.ThrowIfCancellationRequested();
         return candidates.Single().Move;
+    }
+
+    public sealed record HintChoice(Move Move, bool PassPreferred, double PassProbability, double MoveProbability, HintOption[] Ranked);
+
+    // Hints mode: the model's own choice plus the probability of that choice and
+    // of passing (if passing is legal). Auto play never calls this (fast path stays).
+    public HintChoice ChooseHint(Position p, Move[] moves, CancellationToken cancel, bool active, int top = 3)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var clear = ClearHand(p, moves);
+        if (clear is { } whole)
+        {
+            var only = new[] { new HintOption(whole, 1) };
+            return new(whole, false, 0, 1, only);
+        }
+        var rank = Rank(p, moves, cancel, active ? top : 1);
+        bool passPreferred = rank.PassExists && (rank.Ranked.Length == 0 || rank.PassProb > rank.Ranked[0].Probability + 1e-12);
+        Move chosen = passPreferred ? rank.PassMove : rank.Ranked.Length > 0 ? rank.Ranked[0].Move : rank.PassMove;
+        double chosenProb = passPreferred ? rank.PassProb : rank.Ranked.Length > 0 ? rank.Ranked[0].Probability : 0;
+        return new(chosen, passPreferred, rank.PassProb, chosenProb, rank.Ranked);
+    }
+
+    // Test seam: the ranks/state inputs of the last observation row at p,
+    // i.e. what the model sees when ranking moves at this position.
+    internal static (byte[] Ranks, byte[] State) RootFeatures(Position p)
+    {
+        var trace = new Trace(p.Start);
+        if (!p.Full) trace.RestoreTarget();
+        foreach (var t in p.History) trace.Replay(t);
+        trace.Observe(Prefix.Root);
+        return (trace.Ranks()[^120..], trace.State()[^30..]);
+    }
+
+    private Move? ClearHand(Position p, Move[] moves)
+    {
+        foreach (var move in moves)
+            if (!move.Cards.Empty && move.Cards == p.Hand) return move;
+        return null;
+    }
+
+    private sealed record RankOutcome(Move PassMove, bool PassExists, double PassProb, HintOption[] Ranked);
+
+    // Best-first search over the legal-move prefix trie using the same ONNX model
+    // and the same masked softmax as normal decoding. A node's probability is the
+    // product of branch probabilities along its prefix; it is an upper bound for
+    // any completion below it. Only the most promising prefixes are expanded, so
+    // the top non-pass moves and the pass probability cost a handful of forwards.
+    private RankOutcome Rank(Position p, Move[] moves, CancellationToken cancel, int topK)
+    {
+        var baseTrace = new Trace(p.Start);
+        if (!p.Full) baseTrace.RestoreTarget();
+        foreach (var t in p.History) baseTrace.Replay(t);
+        var paths = moves.Select(EncodeMove).ToArray();
+        var passIndex = -1;
+        for (int i = 0; i < moves.Length; i++)
+            if (moves[i].Kind == Kind.Pass) { passIndex = i; break; }
+        Move passMove = passIndex >= 0 ? moves[passIndex] : default;
+        double passProb = 0;
+        bool passFound = false;
+        var completed = new List<HintOption>();
+
+        float[] Logits(int[] seq)
+        {
+            var trace = baseTrace.Clone();
+            var prefix = Prefix.Root;
+            foreach (int id in seq)
+            {
+                trace.Observe(prefix);
+                prefix = prefix.Next(id);
+            }
+            trace.Observe(prefix);
+            return trace.Run(_model);
+        }
+
+        // Branch softmax over the distinct next actions present among legal moves.
+        (int Id, int[] Idx, double Prob)[] Branch(int[] idx, int depth, float[] logits)
+        {
+            var groups = idx.GroupBy(i => paths[i][depth]).OrderBy(g => g.Key).ToArray();
+            double max = groups.Max(g => (double)logits[g.Key]);
+            double sum = 0;
+            var exps = new double[groups.Length];
+            for (int i = 0; i < groups.Length; i++)
+            {
+                exps[i] = Math.Exp(logits[groups[i].Key] - max);
+                sum += exps[i];
+            }
+            var result = new (int, int[], double)[groups.Length];
+            for (int i = 0; i < groups.Length; i++)
+                result[i] = (groups[i].Key, groups[i].ToArray(), exps[i] / sum);
+            return result;
+        }
+
+        void Complete(int index, double prob)
+        {
+            if (moves[index].Kind == Kind.Pass) { passProb = prob; passFound = true; }
+            else completed.Add(new HintOption(moves[index], prob));
+        }
+
+        const int ForwardCap = 24;
+        int forwards = 1;
+        var queue = new PriorityQueue<(int[] Idx, int[] Seq, double Prob), double>();
+        var rootLogits = Logits([]);
+        foreach (var b in Branch(Enumerable.Range(0, moves.Length).ToArray(), 0, rootLogits))
+        {
+            if (b.Idx.Length == 1) Complete(b.Idx[0], b.Prob);
+            else queue.Enqueue((b.Idx, [b.Id], b.Prob), -b.Prob);
+        }
+        double Kth() => completed.Count >= topK
+            ? completed.OrderByDescending(x => x.Probability).ElementAt(topK - 1).Probability
+            : double.NegativeInfinity;
+        while (queue.Count > 0 && forwards < ForwardCap)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (completed.Count >= topK && queue.TryPeek(out _, out double peek) && -peek <= Kth() + 1e-15) break;
+            var node = queue.Dequeue();
+            var logits = Logits(node.Seq);
+            forwards++;
+            foreach (var b in Branch(node.Idx, node.Seq.Length, logits))
+            {
+                double prob = node.Prob * b.Prob;
+                if (b.Idx.Length == 1) Complete(b.Idx[0], prob);
+                else queue.Enqueue((b.Idx, [.. node.Seq, b.Id], prob), -prob);
+            }
+        }
+        var ranked = completed.OrderByDescending(x => x.Probability)
+            .ThenBy(x => string.Join(",", EncodeMove(x.Move)), StringComparer.Ordinal)
+            .Take(topK).ToArray();
+        return new(passMove, passFound, passProb, ranked);
     }
 
     // Experimental joint-probability decoding (ported from review_v3/Program.cs):

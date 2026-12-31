@@ -11,38 +11,66 @@
     </Style>
   </UserControl.Resources>
   <Viewbox Stretch="Fill">
-    <Border x:Name="Bar" Background="#151619" Height="72">
-      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-        <Border Background="Transparent" Width="20" Height="72" Cursor="SizeAll" ToolTip="{DynamicResource Ui.DragBar}"
-          MouseLeftButtonDown="StartMove" MouseLeftButtonUp="EndMove" MouseMove="MoveBar" LostMouseCapture="LostGrip">
-          <Path Fill="#989A9C" VerticalAlignment="Center" HorizontalAlignment="Center"
-            Data="M0,0 H2 V3 H0 Z M5,0 H7 V3 H5 Z M0,7 H2 V10 H0 Z M5,7 H7 V10 H5 Z M0,14 H2 V17 H0 Z M5,14 H7 V17 H5 Z"/>
-        </Border>
-        <Border x:Name="Highlight" Background="{StaticResource Accent}" Width="82" Height="53" Padding="6,3">
-          <Viewbox StretchDirection="DownOnly">
-            <TextBlock x:Name="Recommendation" Style="{StaticResource Numeric}" FontWeight="Bold" Foreground="{StaticResource Ink}" FontSize="31" TextAlignment="Center"/>
-          </Viewbox>
-        </Border>
-        <StackPanel x:Name="Hint" Width="171" Margin="12,0" VerticalAlignment="Center">
-          <TextBlock x:Name="Source" Style="{StaticResource En}" Foreground="#C1C2C6" FontSize="12" TextTrimming="CharacterEllipsis"/>
-          <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,4,0,0">
-            <TextBlock x:Name="Reason" FontSize="17" FontWeight="Bold"/>
-          </Viewbox>
-        </StackPanel>
-        <Button Width="85" Background="#36373A" Foreground="White" x:Name="Mode" Click="ToggleAuto" ToolTip="{DynamicResource Ui.SwitchMode}"/>
-        <Button Width="79" Margin="7,0,0,0" Background="#EEEEEA" x:Name="Pause" Click="TogglePause">
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Path x:Name="PauseSymbol" Fill="{StaticResource Ink}" Data="M0,0 H5 V15 H0 Z M9,0 H14 V15 H9 Z" VerticalAlignment="Center"/>
-            <TextBlock x:Name="PauseText" FontSize="13" Text="{DynamicResource Ui.Pause}" Margin="7,0,0,0"/>
+    <StackPanel x:Name="BarPanel" Width="556">
+      <Border x:Name="ModelNote" Height="26" Visibility="Collapsed" Background="#1D1F24"
+        BorderBrush="{StaticResource Accent}" BorderThickness="3,0,0,0" Padding="10,0,8,0">
+        <TextBlock x:Name="ModelNoteText" FontSize="12" FontWeight="SemiBold" Foreground="#FFE9B8"
+          VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      </Border>
+      <Border x:Name="Bar" Background="#151619" Height="72">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Border Background="Transparent" Width="20" Height="72" Cursor="SizeAll" ToolTip="{DynamicResource Ui.DragBar}"
+            MouseLeftButtonDown="StartMove" MouseLeftButtonUp="EndMove" MouseMove="MoveBar" LostMouseCapture="LostGrip">
+            <Path Fill="#989A9C" VerticalAlignment="Center" HorizontalAlignment="Center"
+              Data="M0,0 H2 V3 H0 Z M5,0 H7 V3 H5 Z M0,7 H2 V10 H0 Z M5,7 H7 V10 H5 Z M0,14 H2 V17 H0 Z M5,14 H7 V17 H5 Z"/>
+          </Border>
+          <Border x:Name="Highlight" Background="{StaticResource Accent}" Width="82" Height="53" Padding="6,3">
+            <Viewbox StretchDirection="DownOnly">
+              <TextBlock x:Name="Recommendation" Style="{StaticResource Numeric}" FontWeight="Bold" Foreground="{StaticResource Ink}" FontSize="31" TextAlignment="Center"/>
+            </Viewbox>
+          </Border>
+          <StackPanel x:Name="Hint" Width="171" Margin="12,0" VerticalAlignment="Center">
+            <TextBlock x:Name="Source" Style="{StaticResource En}" Foreground="#C1C2C6" FontSize="12" TextTrimming="CharacterEllipsis"/>
+            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,3,0,0">
+              <TextBlock x:Name="Reason" FontSize="17" FontWeight="Bold"/>
+            </Viewbox>
+            <TextBlock x:Name="SubNote" FontSize="9.5" Foreground="#9A9DA2" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
           </StackPanel>
-        </Button>
-        <Button Width="45" Margin="7,0,0,0" Background="#393A3F" Click="OpenPanel" ToolTip="{DynamicResource Ui.ShowConsole}">
-          <Path StrokeThickness="2" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}"
-            Data="M0,1 H5 M9,1 H21 M0,8 H13 M17,8 H21 M0,15 H6 M10,15 H21 M5,-2 V4 M17,5 V11 M6,12 V18"/>
-        </Button>
-        <Button Width="36" x:Name="Fold" FontFamily="Segoe MDL2 Assets" FontSize="14" Background="Transparent" Foreground="White"
-          Content="&#xE76B;" Click="ToggleFold" ToolTip="{DynamicResource Ui.Fold}"/>
-      </StackPanel>
-    </Border>
+          <Button Width="85" Background="#36373A" Foreground="White" x:Name="Mode" Click="ToggleAuto" ToolTip="{DynamicResource Ui.SwitchMode}"/>
+          <Button Width="79" Margin="7,0,0,0" Background="#EEEEEA" x:Name="Pause" Click="TogglePause">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Path x:Name="PauseSymbol" Fill="{StaticResource Ink}" Data="M0,0 H5 V15 H0 Z M9,0 H14 V15 H9 Z" VerticalAlignment="Center"/>
+              <TextBlock x:Name="PauseText" FontSize="13" Text="{DynamicResource Ui.Pause}" Margin="7,0,0,0"/>
+            </StackPanel>
+          </Button>
+          <Button Width="45" Margin="7,0,0,0" Background="#393A3F" Click="OpenPanel" ToolTip="{DynamicResource Ui.ShowConsole}">
+            <Path StrokeThickness="2" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}"
+              Data="M0,1 H5 M9,1 H21 M0,8 H13 M17,8 H21 M0,15 H6 M10,15 H21 M5,-2 V4 M17,5 V11 M6,12 V18"/>
+          </Button>
+          <Button Width="36" x:Name="Fold" FontFamily="Segoe MDL2 Assets" FontSize="14" Background="Transparent" Foreground="White"
+            Content="&#xE76B;" Click="ToggleFold" ToolTip="{DynamicResource Ui.Fold}"/>
+        </StackPanel>
+      </Border>
+      <Border x:Name="Ribbon" Height="29" Visibility="Collapsed" Background="#FFB020" Padding="10,0,8,0">
+        <DockPanel LastChildFill="True">
+          <Button x:Name="RibbonAction" DockPanel.Dock="Right" Height="21" Padding="10,0" BorderThickness="0" Click="RibbonClick"
+            Focusable="False" FontWeight="Bold" FontSize="11.5" Cursor="Hand" VerticalAlignment="Center">
+            <Button.Template>
+              <ControlTemplate TargetType="Button">
+                <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                  <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                </Border>
+              </ControlTemplate>
+            </Button.Template>
+          </Button>
+          <Border x:Name="RibbonBadge" DockPanel.Dock="Right" Margin="8,0,8,0" Padding="7,1" BorderThickness="1" VerticalAlignment="Center" Visibility="Collapsed">
+            <TextBlock x:Name="RibbonBadgeText" FontSize="11" FontWeight="SemiBold"/>
+          </Border>
+          <Path x:Name="RibbonGlyph" DockPanel.Dock="Left" Width="12" Height="12" Stretch="Uniform" Margin="0,0,7,0" VerticalAlignment="Center"
+            Data="M8,1.5 15,14H1L8,1.5Zm-.8,4.4.25,4.6h1.1l.25-4.6H7.2Zm0,5.7v1.3h1.6v-1.3H7.2Z"/>
+          <TextBlock x:Name="RibbonText" FontSize="12.5" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+      </Border>
+    </StackPanel>
   </Viewbox>
 </UserControl>

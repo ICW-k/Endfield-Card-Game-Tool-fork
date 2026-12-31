@@ -40,6 +40,17 @@ public sealed class DecisionRecord
     public int[]? BpMove { get; set; }
     public double? BpTopP { get; set; }
     public string? Note { get; set; }
+    public string? LeaderRole { get; set; }
+    public bool? PaTriggered { get; set; }
+    public bool? PaApplied { get; set; }
+    public string? PaReason { get; set; }
+    public int? PaWorlds { get; set; }
+    public int? PaPassWins { get; set; }
+    public int? PaAltWins { get; set; }
+    public int? PaBudgetMs { get; set; }
+    public double? PaMs { get; set; }
+    public int[]? PaBaseMove { get; set; }
+    public int[]? PaAltMove { get; set; }
 
     public static DecisionRecord From(int turn, int seat, Position pos, Move[] legal, Move selected, double ms, bool unique,
         ILocalPolicy engine, DecisionTrace? trace)
@@ -61,6 +72,8 @@ public sealed class DecisionRecord
             FinishAvailable = finishAvailable,
             FinishTaken = finishTaken,
             FinalMove = finalMove,
+            LeaderRole = pos.Target.Length == 0 || pos.Leader == null ? "lead"
+                : pos.Leader == pos.Landlord ? "landlord" : "partner",
         };
         if (unique)
         {
@@ -96,6 +109,16 @@ public sealed class DecisionRecord
         rec.BpMove = trace.BpMove;
         rec.BpTopP = trace.BpTopP;
         rec.Note = trace.Note;
+        rec.PaTriggered = trace.PaTriggered;
+        rec.PaApplied = trace.PaApplied;
+        rec.PaReason = trace.PaReason;
+        rec.PaWorlds = trace.PaWorlds;
+        rec.PaPassWins = trace.PaPassWins;
+        rec.PaAltWins = trace.PaAltWins;
+        rec.PaBudgetMs = trace.PaBudgetMs;
+        rec.PaMs = trace.PaMs;
+        rec.PaBaseMove = trace.PaBaseMove;
+        rec.PaAltMove = trace.PaAltMove;
         if (finishTaken)
             rec.FinishSource = trace.Source switch
             {

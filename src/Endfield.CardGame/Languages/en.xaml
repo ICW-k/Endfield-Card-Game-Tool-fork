@@ -180,4 +180,8 @@
   <sys:String x:Key="Ui.RegionAutoHint">Automatic by default: black bars on any edge are detected each frame and only the 16:9 table inside them is read. Switch to manual if the automatic result is still off.</sys:String>
   <sys:String x:Key="Ui.PickRegion">Pick recognition area…</sys:String>
   <sys:String x:Key="Ui.ClearRegion">Back to automatic</sys:String>
+  <sys:String x:Key="Ui.PartnerSection">Partner assist (Pioneer only)</sys:String>
+  <sys:String x:Key="Ui.PartnerWatch">Weak-partner hint (hint only, no auto takeover)</sys:String>
+  <sys:String x:Key="Ui.PartnerMemo">Partner hand memo (draggable, 1:1 tile, never steals focus)</sys:String>
+  <sys:String x:Key="Ui.PartnerHint">Only active when you are a Pioneer. The hint counts small leads from your partner into the landlord; the memo window only records and derives the landlord's remaining cards. The auto engine is unchanged (HyperDou-Net + finish protection). Turning a switch off hides that overlay element immediately.</sys:String>
 </ResourceDictionary>

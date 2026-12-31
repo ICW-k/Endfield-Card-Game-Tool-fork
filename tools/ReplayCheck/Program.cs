@@ -131,6 +131,48 @@ else if (args is ["fork", var forkModels, var candJsonl, var refJsonl, var seedT
 }
 else if (args is ["policies", var models, var count, ..])
     PolicyCheck.Run(models, int.Parse(count), args.ElementAtOrDefault(3));
+if (args is ["arena-asym", var asymModels, var asymDeals, var asymScenario, ..])
+{
+    if (args.Length > 4)
+    {
+        Console.Error.WriteLine("arena-asym <model-folder> <deals> <scenario s1..s5>  (too many arguments)");
+        Environment.ExitCode = 2;
+        return;
+    }
+    AsymArena.Run(asymModels, int.Parse(asymDeals), asymScenario);
+}
+else if (args is ["verify-asym", var asymJsonl])
+{
+    Environment.ExitCode = AsymCheck.Run(asymJsonl);
+}
+else if (args is ["arena-known", var knownModels, var knownDeals, var knownScenario, var knownCandidate, ..])
+{
+    if (args.Length > 6)
+    {
+        Console.Error.WriteLine("arena-known <model-folder> <deals> <scenario s1..s5> <candidate> [baseline=hyper]  (too many arguments)");
+        Environment.ExitCode = 2;
+        return;
+    }
+    KnownArena.Run(knownModels, int.Parse(knownDeals), knownScenario, knownCandidate, args.ElementAtOrDefault(5) ?? "hyper");
+}
+else if (args is ["verify-known", var knownJsonl, ..])
+{
+    Environment.ExitCode = KnownCheck.Run(knownJsonl, args.ElementAtOrDefault(2));
+}
+else if (args is ["arena-partial", var partialModels, var partialDeals, var partialPrefix, ..])
+{
+    if (args.Length > 5)
+    {
+        Console.Error.WriteLine("arena-partial <model-folder> <deals> <prefix net|random> [variant]  (ARENA_SEEDS + ARENA_JSONL)");
+        Environment.ExitCode = 2;
+        return;
+    }
+    PartialArena.Run(partialModels, int.Parse(partialDeals), partialPrefix, args.ElementAtOrDefault(4) ?? "partial");
+}
+else if (args is ["verify-partial", var partialJsonl])
+{
+    Environment.ExitCode = PartialCheck.Run(partialJsonl);
+}
 else if (args is ["probe-finish", var probeModels])
     Environment.ExitCode = FinishProbe.Run(probeModels);
 else if (args is ["probe-joint", var probeJointModels])
@@ -146,7 +188,13 @@ else
         capture <frame.png>
         bid <model-folder> <17 cards> <left 1|0|?> <right 1|0|?>
         arena <model-folder> <deals> <candidate> [baseline]
+        arena-asym <model-folder> <deals> <scenario s1..s5>
+        arena-known <model-folder> <deals> <scenario s1..s5> <candidate max_wp_known|tianyi1_known|max_wp|tianyi1> [baseline=hyper]
         verify-jsonl <arena.jsonl>
+        verify-asym <asym.jsonl>
+        verify-known <known.jsonl> [model-folder]
+        arena-partial <model-folder> <deals> <prefix net|random>
+        verify-partial <partial.jsonl>
         fork <model-folder> <cand.jsonl> <ref.jsonl> <seed> <deal> <variant> [repeats]
         policies <model-folder> <deals> [trace.jsonl]
         probe-finish <model-folder>

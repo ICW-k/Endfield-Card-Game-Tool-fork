@@ -7,6 +7,7 @@
     <SolidColorBrush x:Key="Text" Color="#FAFAF8"/>
     <SolidColorBrush x:Key="Subtle" Color="#C1C2C6"/>
     <SolidColorBrush x:Key="Rule" Color="#48FFFFFF"/>
+    <SolidColorBrush x:Key="Warn" Color="#FFB020"/>
     <Style x:Key="Side" TargetType="Border">
       <Setter Property="Background" Value="{DynamicResource Surface}"/>
       <Setter Property="TextElement.Foreground" Value="{DynamicResource Text}"/>
@@ -26,6 +27,12 @@
           <TextBlock x:Name="TopMode" FontSize="15" FontWeight="Bold"/>
           <TextBlock x:Name="TopState" Margin="13,0,0,0" FontSize="15"/>
           <TextBlock x:Name="TopTimer" Style="{StaticResource Numeric}" Foreground="{StaticResource Accent}" FontSize="18" Margin="12,0,0,0" VerticalAlignment="Center"/>
+          <Border x:Name="TopWarn" Visibility="Collapsed" Background="#FFB020" Padding="7,2" Margin="11,0,0,0" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Path Data="M8,1.5 15,14H1L8,1.5Zm-.8,4.4.25,4.6h1.1l.25-4.6H7.2Zm0,5.7v1.3h1.6v-1.3H7.2Z" Fill="#191A1D" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,4,0"/>
+              <TextBlock x:Name="TopWarnText" Foreground="#191A1D" FontSize="11.5" FontWeight="Bold" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Border>
         </StackPanel>
       </Border>
       <Border x:Name="LeftPanel" Style="{StaticResource Side}">
@@ -40,7 +47,7 @@
           <ItemsControl x:Name="History">
             <ItemsControl.ItemTemplate>
               <DataTemplate>
-                <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Rule}" Height="32">
+                <Border x:Name="Row" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Rule}" Height="32" Background="Transparent" ToolTip="{Binding Note}">
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="43"/><ColumnDefinition/></Grid.ColumnDefinitions>
                     <TextBlock Text="{Binding Number}" Style="{StaticResource Overline}" VerticalAlignment="Center"/>
@@ -54,6 +61,10 @@
                   <DataTrigger Binding="{Binding Passed}" Value="True">
                     <Setter TargetName="Move" Property="Foreground" Value="{DynamicResource Subtle}"/>
                     <Setter TargetName="Move" Property="FontSize" Value="14"/>
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding Flagged}" Value="True">
+                    <Setter TargetName="Row" Property="Background" Value="#38FFB020"/>
+                    <Setter TargetName="Move" Property="Foreground" Value="#FFD27A"/>
                   </DataTrigger>
                 </DataTemplate.Triggers>
               </DataTemplate>
@@ -88,6 +99,17 @@
         </StackPanel>
       </Border>
       <Canvas x:Name="Marks" Width="1600" Height="900"/>
+      <StackPanel x:Name="HintTag" Visibility="Collapsed" IsHitTestVisible="False">
+        <Border x:Name="HintMainBorder" HorizontalAlignment="Center" Background="#F0141518" BorderBrush="#8CFFF200" BorderThickness="1" Padding="8,3">
+          <StackPanel Orientation="Horizontal">
+            <Rectangle x:Name="HintDot" Width="6" Height="6" Fill="{StaticResource Accent}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+            <TextBlock x:Name="HintMain" Foreground="#FAFAF8" FontSize="11" FontWeight="Bold"/>
+          </StackPanel>
+        </Border>
+        <Border x:Name="HintSubBorder" HorizontalAlignment="Center" Background="#DC141518" Padding="6,1" Margin="0,2,0,0">
+          <TextBlock x:Name="HintSub" Foreground="#B9BCC2" FontSize="9.5"/>
+        </Border>
+      </StackPanel>
     </Canvas>
   </Viewbox>
 </UserControl>

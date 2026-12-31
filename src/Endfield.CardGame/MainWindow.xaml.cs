@@ -178,6 +178,9 @@ public partial class MainWindow : Window
         if (!next.AI.Cloud && Current != null && (before.AI.Cloud || before.AI.LocalMode != next.AI.LocalMode))
             _ = Engine.WarmUpAsync(next.AI.LocalMode);
         App.Animate = Config.Motion && SystemParameters.ClientAreaAnimation;
+        // Turning the weak-partner hint off also leaves active-play hints (its only switch).
+        if (before.PartnerWatch && !next.PartnerWatch && Current is { } activeSession && activeSession.ActiveHints)
+            activeSession.SetActiveHints(false);
         if (before.UseScreen != next.UseScreen && Current?.Window is { } target)
             Begin(target,null);
         else if (Current != null)
@@ -233,6 +236,21 @@ public partial class MainWindow : Window
         if (Current is not { IsReplay: false } session) return;
         session.AutomaticMode(!session.Automatic);
         ShowState();
+    }
+
+    // Warning ribbon action: switch between active-play hints and normal hints
+    // (from auto play it also leaves auto). Active hints never click for you.
+    internal void ToggleRibbonActive()
+    {
+        if (Current is not { IsReplay: false } session) return;
+        session.SetActiveHints(!session.ActiveHints);
+        ShowState();
+    }
+
+    internal void ApplyPartnerOpen(bool open)
+    {
+        if (Config.PartnerOpen == open) return;
+        Apply(Config with { PartnerOpen = open });
     }
 
     internal void TogglePause(object? sender, RoutedEventArgs? e)
@@ -333,9 +351,19 @@ public partial class MainWindow : Window
         OverlayPreview.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
         if (preview && HomeTab.IsChecked == true)
         {
-            var bounds = Overlay.BarBounds(new(0,0,1600,(int)PreviewFrame.Height),Config,false);
-            PreviewDisplay.Refresh(m,false,1600);
-            PreviewBar.Refresh(m,session!,shot!.Message,false);
+            var area = new System.Drawing.Rectangle(0,0,1600,Math.Max(1,(int)Math.Round(PreviewFrame.Height)));
+            // Same 16:9 stage mapping as the live overlay (content area from the
+            // recording frame, letterbox trimmed) so replays match live positions.
+            var fitted = Overlay.Fit(Config, area, shot!.Content);
+            var pm = new TableDisplay(table, fitted);
+            int physical = shot.CaptureWidth > 0 ? shot.CaptureWidth : 1600;
+            bool previewCompact = physical < 1024;
+            var bar = Overlay.BarBounds(area, fitted, previewCompact);
+            PreviewDisplay.Refresh(pm, false, physical);
+            PreviewBar.Refresh(pm, session!, shot.Message, previewCompact);
+            bool pnote = PreviewBar.ShowNote, pribbon = PreviewBar.ShowRibbon;
+            var bounds = Overlay.ExtendBar(bar, area, ref pnote, ref pribbon, fitted.Layout.Get(Area.Frame));
+            PreviewBar.ConstrainExtensions(pnote, pribbon);
             PreviewBar.Width = bounds.Width;
             PreviewBar.Height = bounds.Height;
             Canvas.SetLeft(PreviewBar,bounds.X);

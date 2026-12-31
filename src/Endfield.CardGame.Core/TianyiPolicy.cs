@@ -24,7 +24,7 @@ public sealed record SearchReport(string Mode, Move Chosen, Move Prior, bool Ove
 // rollouts (PIMC). Hidden hands are sampled consistently with public counts and
 // bonus cards; every candidate is evaluated on the same sampled worlds, and the
 // neural prior is only overridden by a clear rollout margin.
-public sealed class TianyiPolicy : ILocalPolicy
+public sealed class TianyiPolicy : ILocalPolicy, ITraceablePolicy, IVerifiedPolicy
 {
     private readonly string _folder;
     private readonly TianyiMode _mode;
@@ -37,6 +37,7 @@ public sealed class TianyiPolicy : ILocalPolicy
     private readonly int _threads;
     private readonly object _sync = new();
     private SearchReport? _last;
+    private DecisionTrace? _lastTrace;
 
     // Tuning knobs (defaults are tuned with tools/ReplayCheck arena; env allows ablations).
     private readonly int _worlds;
@@ -47,6 +48,11 @@ public sealed class TianyiPolicy : ILocalPolicy
     private readonly bool _endgameAll;
     private readonly bool _bombAware;
     private readonly int _maxTotal;
+    // Known-partner experiment (PLAN_ASSIST_KNOWN_PHASE2.md §2.3): when enabled the
+    // only sampled world is the exact real world built from the known partner hand.
+    private readonly bool _knownPartnerMode;
+    private readonly int? _knownWorldsForTest;
+    private string _rolloutVariant = "wp";
 
     public string Name => _mode switch
     {
@@ -56,11 +62,30 @@ public sealed class TianyiPolicy : ILocalPolicy
         _ => "Tianyi-Score"
     };
 
+    public string Identity { get; }
+    public string? ReadyInfoJson => null;
     public SearchReport? LastReport { get { lock (_sync) return _last; } }
+    public DecisionTrace? LastTrace { get { lock (_sync) return _lastTrace?.Clone(); } }
     public int Searches { get; private set; }
     public int Overrides { get; private set; }
     public int Fallbacks { get; private set; }
     public long SimulatedWorlds { get; private set; }
+    public Cards? KnownPartnerHand { get; set; }
+    public bool KnownPartnerMode => _knownPartnerMode;
+
+    // Resolved configuration for experiment meta / verifier whitelists.
+    public int Worlds => _worlds;
+    public int CandidateLimit => _candidateLimit;
+    public double PriorBonus => _priorBonus;
+    public double Margin => _margin;
+    public double CapMs => _capMs;
+    public bool EndgameAll => _endgameAll;
+    public int MaxTotal => _maxTotal;
+    public bool OpponentEnabled => _opponent.Enabled;
+    public string RolloutVariant => _rolloutVariant;
+    public bool RolloutAvailable => _workers.Length > 0;
+    public int Threads => _threads;
+    public int KnownWorlds => _knownPartnerMode ? Math.Max(1, _knownWorldsForTest ?? 1) : 0;
 
     private static string Env(string name, string fallback) =>
         Environment.GetEnvironmentVariable(name) is { Length: > 0 } v ? v : fallback;
@@ -71,10 +96,13 @@ public sealed class TianyiPolicy : ILocalPolicy
     private static double EnvDouble(string name, double fallback) =>
         double.TryParse(Environment.GetEnvironmentVariable(name), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : fallback;
 
-    public TianyiPolicy(string folder, TianyiMode mode)
+    public TianyiPolicy(string folder, TianyiMode mode, bool knownPartnerMode = false, int? knownWorldsForTest = null)
     {
         _folder = folder;
         _mode = mode;
+        _knownPartnerMode = knownPartnerMode;
+        _knownWorldsForTest = knownWorldsForTest;
+        Identity = Name + (knownPartnerMode ? "|known=partner" : "");
         var hyperFile = Path.Combine(folder, "hyperdou.onnx");
         if (!File.Exists(hyperFile)) throw new FileNotFoundException(Tr("未找到本地模型 hyperdou.onnx。", "Local model hyperdou.onnx missing."));
         _hyper = new HyperDouPolicy(hyperFile);
@@ -107,6 +135,7 @@ public sealed class TianyiPolicy : ILocalPolicy
         bool adpRollout = want == "adp" && (_adp != null || _wp == null);
         _bombAware = mode == TianyiMode.Score;
         string variant = adpRollout ? "douzero_ADP" : "douzero_WP";
+        _rolloutVariant = adpRollout ? "adp" : "wp";
         _threads = Math.Clamp(EnvInt("TIANYI_THREADS", Math.Clamp(Environment.ProcessorCount, 1, 6)), 1, 16);
         _workers = new DouZeroPolicy[_threads];
         for (int i = 0; i < _threads; i++)
@@ -126,28 +155,76 @@ public sealed class TianyiPolicy : ILocalPolicy
     private Move ChooseCore(Position p, Move[] moves, CancellationToken cancel, TimeSpan? budget)
     {
         var started = Stopwatch.GetTimestamp();
-        if (moves.Length == 1) return moves[0];
+        var trace = new DecisionTrace { RequestedPolicy = "tianyi", ActualPolicy = "tianyi" };
+        if (_knownPartnerMode)
+        {
+            trace.KnownMode = true;
+            trace.KnownInput = KnownPartnerHand is not null;
+            // Known mode rejects missing/illegal input instead of silently sampling
+            // an ordinary world (PLAN_ASSIST_KNOWN_PHASE2.md §2.3).
+            if (KnownPartnerHand is not { } known)
+            {
+                trace.KnownSkip = "invalid-known";
+                trace.Source = "invalid-known";
+                _lastTrace = trace;
+                throw new InvalidOperationException("known partner hand missing");
+            }
+            if (!KnownHands.TryBuild(p, known, out _, out var knownError))
+            {
+                trace.KnownSkip = "invalid-known";
+                trace.Source = "invalid-known";
+                _lastTrace = trace;
+                throw new InvalidOperationException("known partner hand invalid: " + knownError);
+            }
+        }
+        Move Done(Move chosen, SearchReport report)
+        {
+            _last = report;
+            trace.Source = report.Note;
+            trace.ElapsedMs = report.Milliseconds;
+            trace.SearchAttempted = report.Note == "pimc" || report.Fallback;
+            trace.SearchWorlds = report.Worlds;
+            trace.SearchCandidates = report.Note == "unique" ? null : report.Candidates.Length;
+            trace.SearchFallback = report.Fallback;
+            trace.Overridden = report.Overridden;
+            if (report.Note != "unique") trace.PriorMove = report.Prior.Cards.Ranks(descending: true).ToArray();
+            if (_knownPartnerMode)
+            {
+                trace.KnownUsed = report.Note == "pimc";
+                trace.KnownSkip = trace.KnownUsed ? null : report.Fallback ? "fallback"
+                    : report.Note switch { "unique" => "unique", "finish" => "finish", _ => "prior-only" };
+            }
+            _lastTrace = trace;
+            return chosen;
+        }
+        if (moves.Length == 1)
+        {
+            if (_knownPartnerMode) _lastTrace = new DecisionTrace
+            {
+                RequestedPolicy = "tianyi", ActualPolicy = "tianyi", KnownMode = true,
+                KnownInput = true, KnownSkip = "unique", Source = "unique"
+            };
+            return moves[0];
+        }
         // Finishing the hand is always optimal.
         foreach (var m in moves)
             if (!m.Cards.Empty && m.Cards == p.Hand)
             {
-                _last = new SearchReport(Name, m, m, false, [m.Cards.Display("")], [1], 0, 0, false, "finish");
-                return m;
+                return Done(m, new SearchReport(Name, m, m, false, [m.Cards.Display("")], [1], 0, 0, false, "finish"));
             }
         Move prior = _hyper.Choose(p, moves, cancel);
         if (_mode == TianyiMode.Fast || _workers.Length == 0 || !p.Full || p.Counts.Total() > _maxTotal ||
             budget.HasValue && budget.Value < TimeSpan.FromMilliseconds(260))
         {
-            _last = new SearchReport(Name, prior, prior, false, [prior.Cards.Display("")], [0], 0, Stopwatch.GetElapsedTime(started).TotalMilliseconds, false, "prior");
-            return prior;
+            return Done(prior, new SearchReport(Name, prior, prior, false, [prior.Cards.Display("")], [0], 0,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds, false, "prior"));
         }
 
         var candidates = BuildCandidates(p, moves, prior, _candidateLimit, cancel);
         if (candidates.Count <= 1)
         {
-            _last = new SearchReport(Name, prior, prior, false, candidates.Select(c => c.Cards.Display("")).ToArray(), [0], 0,
-                Stopwatch.GetElapsedTime(started).TotalMilliseconds, false, "single-candidate");
-            return prior;
+            return Done(prior, new SearchReport(Name, prior, prior, false, candidates.Select(c => c.Cards.Display("")).ToArray(), [0], 0,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds, false, "single-candidate"));
         }
 
         // Leave headroom for input execution and post-processing.
@@ -155,23 +232,31 @@ public sealed class TianyiPolicy : ILocalPolicy
         if (budget.HasValue) availableMs = Math.Min(_capMs, budget.Value.TotalMilliseconds - 180);
         if (availableMs < 220)
         {
-            _last = new SearchReport(Name, prior, prior, false, candidates.Select(c => c.Cards.Display("")).ToArray(), [0], 0,
-                Stopwatch.GetElapsedTime(started).TotalMilliseconds, false, "budget");
-            return prior;
+            return Done(prior, new SearchReport(Name, prior, prior, false, candidates.Select(c => c.Cards.Display("")).ToArray(), [0], 0,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds, false, "budget"));
         }
 
-        // Parallel cost model: each world evaluates every candidate sequentially,
-        // worlds run across worker threads. Calibrated from measured rollouts.
-        double expectedPlies = Math.Max(6, 0.5 * (p.Counts.Total() - 3));
-        double perRolloutMs = Math.Max(4, expectedPlies * 1.35);
-        double perWorldMs = candidates.Count * perRolloutMs;
-        int fitted = (int)Math.Floor((availableMs - 70) * _threads / Math.Max(1, perWorldMs));
-        int worlds = Math.Min(_worlds, fitted);
-        if (worlds < 4)
+        int worlds;
+        if (_knownPartnerMode)
         {
-            _last = new SearchReport(Name, prior, prior, false, candidates.Select(c => c.Cards.Display("")).ToArray(), [0], 0,
-                Stopwatch.GetElapsedTime(started).TotalMilliseconds, false, "too-expensive");
-            return prior;
+            // Exact known world: a single world suffices; the 4-world floor only
+            // exists to keep the plain PIMC estimate stable.
+            worlds = Math.Max(1, _knownWorldsForTest ?? 1);
+        }
+        else
+        {
+            // Parallel cost model: each world evaluates every candidate sequentially,
+            // worlds run across worker threads. Calibrated from measured rollouts.
+            double expectedPlies = Math.Max(6, 0.5 * (p.Counts.Total() - 3));
+            double perRolloutMs = Math.Max(4, expectedPlies * 1.35);
+            double perWorldMs = candidates.Count * perRolloutMs;
+            int fitted = (int)Math.Floor((availableMs - 70) * _threads / Math.Max(1, perWorldMs));
+            worlds = Math.Min(_worlds, fitted);
+            if (worlds < 4)
+            {
+                return Done(prior, new SearchReport(Name, prior, prior, false, candidates.Select(c => c.Cards.Display("")).ToArray(), [0], 0,
+                    Stopwatch.GetElapsedTime(started).TotalMilliseconds, false, "too-expensive"));
+            }
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -179,12 +264,20 @@ public sealed class TianyiPolicy : ILocalPolicy
         var token = timeout.Token;
         try
         {
-            var rng = new Random(Seed(p, worlds));
             var roots = new SimTable[worlds];
-            for (int i = 0; i < worlds; i++)
+            if (_knownPartnerMode)
             {
-                var hands = Determinizer.Sample(p, rng, _opponent.Enabled ? _opponent : null, attempts: 3);
-                roots[i] = SimTable.From(p, hands);
+                KnownHands.TryBuild(p, KnownPartnerHand!.Value, out var knownHands, out _);
+                for (int i = 0; i < worlds; i++) roots[i] = SimTable.From(p, knownHands);
+            }
+            else
+            {
+                var rng = new Random(Seed(p, worlds));
+                for (int i = 0; i < worlds; i++)
+                {
+                    var hands = Determinizer.Sample(p, rng, _opponent.Enabled ? _opponent : null, attempts: 3);
+                    roots[i] = SimTable.From(p, hands);
+                }
             }
 
             var totals = new double[candidates.Count][];
@@ -230,27 +323,25 @@ public sealed class TianyiPolicy : ILocalPolicy
             Searches++;
             SimulatedWorlds += (long)worlds * candidates.Count;
             var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            _last = new SearchReport(Name, chosen, prior, chosen.Cards != prior.Cards,
+            var report = new SearchReport(Name, chosen, prior, chosen.Cards != prior.Cards,
                 candidates.Select(c => c.Cards.Display("")).ToArray(), means.Select(m => Math.Round(m, 4)).ToArray(),
                 worlds, elapsed, false, "pimc");
             if (Environment.GetEnvironmentVariable("TIANYI_DEBUG") == "1")
-                Console.Error.WriteLine($"[tianyi] hand={p.Hand} prior={prior.Cards.Display("")} chosen={chosen.Cards.Display("")} worlds={worlds} q=[{string.Join(",", _last.Candidates.Zip(_last.Scores, (a, b) => $"{a}:{b:F3}"))}] {elapsed:F0}ms");
-            return chosen;
+                Console.Error.WriteLine($"[tianyi] hand={p.Hand} prior={prior.Cards.Display("")} chosen={chosen.Cards.Display("")} worlds={worlds} q=[{string.Join(",", report.Candidates.Zip(report.Scores, (a, b) => $"{a}:{b:F3}"))}] {elapsed:F0}ms");
+            return Done(chosen, report);
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
         {
             Fallbacks++;
-            _last = new SearchReport(Name, prior, prior, false, candidates.Select(c => c.Cards.Display("")).ToArray(), [0], 0,
-                Stopwatch.GetElapsedTime(started).TotalMilliseconds, true, "timeout-fallback");
-            return prior;
+            return Done(prior, new SearchReport(Name, prior, prior, false, candidates.Select(c => c.Cards.Display("")).ToArray(), [0], 0,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds, true, "timeout-fallback"));
         }
         catch (Exception ex) when (ex is AggregateException or InvalidOperationException or IOException or OnnxRuntimeException)
         {
             if (cancel.IsCancellationRequested) throw;
             Fallbacks++;
-            _last = new SearchReport(Name, prior, prior, false, candidates.Select(c => c.Cards.Display("")).ToArray(), [0], 0,
-                Stopwatch.GetElapsedTime(started).TotalMilliseconds, true, "error-fallback: " + ex.Message);
-            return prior;
+            return Done(prior, new SearchReport(Name, prior, prior, false, candidates.Select(c => c.Cards.Display("")).ToArray(), [0], 0,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds, true, "error-fallback: " + ex.Message));
         }
     }
 

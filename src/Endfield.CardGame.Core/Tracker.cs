@@ -10,8 +10,13 @@ public sealed class Tracker
     private readonly bool[] _passSeen = new bool[3];
     private long _lastFrame = -1;
     private TimeSpan? _mismatch;
+    private TimeSpan? _conflict;
+    private TimeSpan? _stuck;
+    private int _resyncSerial;
     private bool _outside;
     public Deal? Game { get; private set; }
+    // Set whenever an existing (usually full) record is replaced by a partial resync.
+    public TrackerResync? Resync { get; private set; }
     public Position? Current => Game?.Current;
     public string? Warning { get; private set; }
     public bool Ready { get; private set; }
@@ -31,6 +36,8 @@ public sealed class Tracker
         Warning = null;
         _previous = null;
         _mismatch = null;
+        _conflict = null;
+        _stuck = null;
         _lastFrame = -1;
     }
 
@@ -55,6 +62,9 @@ public sealed class Tracker
         _lastFrame = o.Frame;
         var prev = _previous;
         _previous = o;
+        if (prev != null && (o.Counts != prev.Counts || o.Hand != prev.Hand || o.Clock != prev.Clock ||
+            o.Stage != prev.Stage || o.PlayVisible != prev.PlayVisible))
+            _conflict = null;
         Ready = false;
         Warning = null;
         if (o.Stage != Stage.Playing)
@@ -93,7 +103,13 @@ public sealed class Tracker
                 _passSeen[(int)seat] = false;
 
         if (o.Counts != prev.Counts || o.Counts is { Self: < 0 } or { Left: < 0 } or { Right: < 0 } ||
-            o.Hand == null || prev.Hand != o.Hand) return Current;
+            o.Hand == null || prev.Hand != o.Hand)
+        {
+            // A readable frame matching the tracked counts means the table agrees
+            // again; only a mismatch that keeps disagreeing should count as stuck.
+            if (o.Counts == p.Counts && o.Hand == p.Hand) _stuck = null;
+            return Current;
+        }
         if (o.Bottom != null && p.Start.Bottom != o.Bottom)
         {
             Warning = Tr("底牌与本局不符", "Bonus cards do not match this game");
@@ -136,6 +152,15 @@ public sealed class Tracker
         if (off || badTarget)
         {
             _mismatch ??= o.Time;
+            _stuck ??= o.Time;
+            // A resync must follow a stable conflicting view: a single unreadable-hand
+            // gap must not let an old mismatch timer fire on the first readable frame.
+            bool resyncable = o.Complete && prev.Complete && o.Counts == prev.Counts && o.Hand == prev.Hand &&
+                o.Clock == prev.Clock && o.Clock == Seat.Self && o.PlayVisible && prev.PlayVisible &&
+                o.Bottom == prev.Bottom && p.Hand.Contains(o.Hand.Value) &&
+                o.Counts.Left <= p.Counts.Left && o.Counts.Right <= p.Counts.Right &&
+                o.Counts is { Self: > 0, Left: > 0, Right: > 0 };
+            _conflict = resyncable ? (_conflict ?? o.Time) : null;
             if (o.Time - _mismatch > TimeSpan.FromMilliseconds(630))
             {
                 // A long animation may cover the desk after the hand has settled.
@@ -164,14 +189,30 @@ public sealed class Tracker
                     o.Counts is { Self: > 0, Left: > 0, Right: > 0 })
                 {
                     if (RecoverRotation(p,o,prev)) Warning = null;
-                    else if (o.Clock == Seat.Self && o.PlayVisible && prev.PlayVisible &&
-                        o.Time - _mismatch > TimeSpan.FromMilliseconds(940))
+                    else if (_conflict is { } since && o.Time - since > TimeSpan.FromMilliseconds(940))
                         Join(o,prev);
                 }
+                // A misread desk or overflow can keep the tracker stuck while the
+                // clock moves on (so the stable-conflict gate never fires). After a
+                // sustained mismatch, accept a stable readable own turn even if the
+                // old full record can no longer be reconciled.
+                bool desksSame = true;
+                for (int i = 0; i < 3; i++)
+                    if (o.Desks[i].Kind != prev.Desks[i].Kind || o.Desks[i].Cards != prev.Desks[i].Cards) desksSame = false;
+                if (desksSame && _stuck is { } stuck && o.Time - stuck > TimeSpan.FromMilliseconds(1500) &&
+                    o.Stage == Stage.Playing && o.Clock == Seat.Self && prev.Clock == Seat.Self &&
+                    o.PlayVisible && prev.PlayVisible &&
+                    o.Counts == prev.Counts && o.Hand == prev.Hand && o.Selected == prev.Selected &&
+                    o.Pass == prev.Pass && o.Hand is { } stuckHand && stuckHand.Count == o.Counts.Self &&
+                    p.Hand.Contains(stuckHand) && o.Counts is { Self: > 0, Left: > 0, Right: > 0 } &&
+                    o.Counts.Left <= p.Counts.Left && o.Counts.Right <= p.Counts.Right)
+                    Join(o, prev, requireStable: false);
             }
             return Current;
         }
         _mismatch = null;
+        _conflict = null;
+        _stuck = null;
         Ready = o.Clock == Seat.Self && prev.Clock == Seat.Self && o.PlayVisible && prev.PlayVisible &&
                 o.Complete && prev.Complete && o.Bottom == p.Start.Bottom && prev.Bottom == p.Start.Bottom &&
                 o.Selected == prev.Selected && o.Pass == prev.Pass && o.PlayLit == prev.PlayLit &&
@@ -207,6 +248,8 @@ public sealed class Tracker
         Game = new Deal(start);
         _outside = false;
         _mismatch = null;
+        _conflict = null;
+        _stuck = null;
         for (int i = 0; i < 3; ++i) _passSeen[i] = o.Desks[i].Kind == DeskKind.Pass;
     }
 
@@ -238,15 +281,16 @@ public sealed class Tracker
         return true;
     }
 
-    private void Join(Observation o, Observation prev)
+    private void Join(Observation o, Observation prev, bool requireStable = true)
     {
-        var active = o.Clock!.Value;
+        if (o.Clock is not { } active) return;
         Play? target = null;
         int passes = 0;
         foreach (var seat in new[] { active.Previous(), active.Next() })
         {
             var d = o.At(seat);
-            if (prev.At(seat).Kind != d.Kind || prev.At(seat).Cards != d.Cards || d.Kind == DeskKind.Unclear) return;
+            if (d.Kind == DeskKind.Unclear) return;
+            if (requireStable && (prev.At(seat).Kind != d.Kind || prev.At(seat).Cards != d.Cards)) return;
             if (d.Kind == DeskKind.Pass) passes++;
             else if (d.Kind == DeskKind.Cards)
             {
@@ -258,8 +302,11 @@ public sealed class Tracker
         if (target == null && active == Seat.Self && o.Pass != PassButton.Absent) return;
         try
         {
-            var start = new DealStart(o.Landlord!.Value,o.Hand!.Value,o.Bottom!.Value,o.Counts,active,target,false,
-                target == null ? 0 : passes);
+            var prior = Game?.Current;
+            if ((o.Landlord ?? prior?.Landlord) is not { } landlord ||
+                (o.Bottom ?? prior?.Start.Bottom) is not { } bottom || o.Hand is not { } hand) return;
+            var start = new DealStart(landlord, hand, bottom, o.Counts, active, target, false,
+                target == null ? 0 : passes, Carry(prior, target, o.Counts));
             if (Game != null)
             {
                 // A partial row can itself look like a legal straight. Never
@@ -270,15 +317,102 @@ public sealed class Tracker
                     before.Counts.Total() - o.Counts.Total() == before.Counts.Get(target.Seat) - o.Counts.Get(target.Seat) &&
                     before.Counts.Total() - o.Counts.Total() != target.Cards.Length) return;
                 var sample = new Deal(start).Current;
-                if (!MatchesTarget(sample,o) || !MatchesTarget(sample,prev) ||
+                if (!MatchesTarget(sample,o) || requireStable && !MatchesTarget(sample,prev) ||
                     o.Pass != prev.Pass || o.Selected != prev.Selected || o.Confidence < .64) return;
                 if (o.Pass == PassButton.NoMove && sample.Legal().Length > 1) return;
             }
+            var old = Game?.Current;
             Start(start,o);
+            if (old != null)
+                Resync = new(++_resyncSerial, old.Full, old.History.Length, old.Counts.Total(), o.Counts.Total(), target == null ? "" : string.Join(" ", target.Cards));
             Warning = null;
         }
         catch (InvalidOperationException ex) { Warning = ex.Message; }
     }
+
+    // PLAN_PARTIAL_CARRY.md: salvage the old deal's recorded cumulative stats
+    // (including what an earlier partial deal already carried) for the new
+    // partial start. The table target is counted exactly once: HyperDouPolicy's
+    // Trace.RestoreTarget adds it to the played counts, so when the old record's
+    // latest play is exactly that target it is removed from the carried totals.
+    // The encoded totals of the old record are Carried + (its own table target
+    // when partial) + History, so a chained re-anchor restores the old target
+    // before removing the new one.
+    internal static CarriedStats? Carry(Position? prior, Play? target, CardCounts? nextCounts = null)
+    {
+        if (prior == null && target == null) return null;
+        Play? oldTarget = null;
+        if (prior is { Full: false, Start.Target: { Seat: not Seat.Self } first }) oldTarget = first;
+        if (prior != null && prior.Start.Carried == null && prior.History.Length == 0 && oldTarget == null && target == null) return null;
+        var played = new Cards[3];
+        var bombs = new int[3];
+        int turns = 0;
+        if (prior?.Start.Carried is { } earlier)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                played[i] = earlier.Played((Seat)i);
+                bombs[i] = earlier.Bombs((Seat)i);
+            }
+            turns = earlier.Turns;
+        }
+        Cards oldTargetCards = default;
+        if (oldTarget != null)
+        {
+            oldTargetCards = Cards.Parse(string.Join(" ", oldTarget.Cards));
+            played[(int)oldTarget.Seat] = Cards.AddClamped(played[(int)oldTarget.Seat], oldTargetCards);
+            // Its bomb and turn were already counted when it was first carried.
+        }
+        if (prior != null)
+            foreach (var t in prior.History)
+            {
+                played[(int)t.Seat] = Cards.AddClamped(played[(int)t.Seat], t.Cards);
+                if (IsBomb(t.Cards)) bombs[(int)t.Seat]++;
+                turns++;
+            }
+        if (target != null && target.Seat != Seat.Self)
+        {
+            var cards = Cards.Parse(string.Join(" ", target.Cards));
+            Turn? last = null;
+            if (prior != null)
+                for (int i = prior.History.Length - 1; i >= 0; i--)
+                    if (!prior.History[i].Cards.Empty) { last = prior.History[i]; break; }
+            Seat? latestSeat = last?.Seat ?? oldTarget?.Seat;
+            Cards latestCards = last?.Cards ?? oldTargetCards;
+            // Same seat and same cards is not enough when that seat has played
+            // again since the record was taken (then the desk target is a new play).
+            bool playedAgain = nextCounts is { } nc && latestSeat is { } ls && prior != null && nc.Get(ls) < prior.Counts.Get(ls);
+            bool recorded = latestSeat == target.Seat && latestCards == cards && !playedAgain &&
+                played[(int)target.Seat].Contains(cards);
+            // Same seat, changed cards and an unchanged count is a corrected
+            // misread of the record's latest play: swap the recorded cards for
+            // the desk ones (RestoreTarget adds the latter) and keep the turn.
+            bool corrected = !recorded && prior != null && nextCounts is { } sc && latestSeat == target.Seat &&
+                latestCards != cards && sc.Get(target.Seat) == prior.Counts.Get(target.Seat);
+            if (recorded)
+                played[(int)target.Seat] -= cards;
+            else if (corrected)
+            {
+                int seat = (int)target.Seat;
+                if (!latestCards.Empty && played[seat].Contains(latestCards)) played[seat] -= latestCards;
+                if (!latestCards.Empty && IsBomb(latestCards)) bombs[seat] = Math.Max(0, bombs[seat] - 1);
+                if (IsBomb(cards)) bombs[seat]++;
+            }
+            else
+            {
+                // A different seat, or the same seat with a count drop, means the
+                // desk target is a play the old record missed: RestoreTarget adds
+                // its cards, and its turn/bomb are counted here.
+                turns++;
+                if (IsBomb(cards)) bombs[(int)target.Seat]++;
+            }
+        }
+        return new CarriedStats(played[0], played[1], played[2], bombs[0], bombs[1], bombs[2], turns);
+    }
+
+    private static bool IsBomb(Cards cards) =>
+        cards.Count == 4 && Enumerable.Range(0, 13).Any(r => cards[r] == 4) ||
+        cards.Count == 2 && cards[13] == 1 && cards[14] == 1;
 
     private void Commit(Seat active, Cards cards, Observation o, Evidence source)
     {
@@ -287,7 +421,11 @@ public sealed class Tracker
             Game!.Commit(active, cards, o.Time, source, o.Frame);
             _passSeen[(int)active] = cards.Empty;
             _mismatch = null;
+            _conflict = null;
+            _stuck = null;
         }
         catch (InvalidOperationException ex) { Warning = ex.Message; }
     }
 }
+
+public sealed record TrackerResync(int Serial, bool PreviousFull, int PreviousTurns, int PreviousTotal, int NewTotal, string Target);

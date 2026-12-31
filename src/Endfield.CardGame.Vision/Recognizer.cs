@@ -131,7 +131,7 @@ public sealed class Recognizer
         var bottom = cards.Bottom(out double bottomQuality);
         var clock = Clock(red, out var seconds);
         var desks = new[] { cards.DeskFor(Seat.Self), cards.DeskFor(Seat.Left), cards.DeskFor(Seat.Right) };
-        var (hand, slots) = cards.Hand(counts.Self);
+        var (hand, slots, handIssue) = cards.Hand(counts.Self);
 
         bool panel = Bright(green,new(540,465,570,123)) > .38;
         bool lit = playVisible && play.Val1 >= 180 && play.Val2 >= 185;
@@ -157,7 +157,8 @@ public sealed class Recognizer
             Landlord = landlord, Bottom = bottom, Hand = hand, Counts = counts, Clock = clock, Seconds = seconds,
             Slots = slots, Desks = desks, Pass = pass, NoMoveBanner = banner, PlayVisible = playVisible, PlayLit = lit,
             PlayPoint = layout.Map(Area.Play,1680,987), PassPoint = layout.Map(Area.Pass,233,986),
-            Confidence = warning == null ? quality : 0, Warning = warning, Emotes = emotes
+            Confidence = warning == null ? quality : 0, Warning = warning, Emotes = emotes,
+            HandIssue = hand == null ? handIssue : null
         };
     }
 
